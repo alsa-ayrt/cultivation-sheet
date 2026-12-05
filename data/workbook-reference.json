@@ -1,0 +1,150 @@
+{
+  "source": "Ficha Editável – Mundo de Cultivo.xlsx",
+  "sheet": {
+    "identificacao": [
+      "Nome",
+      "Idade",
+      "Sexo",
+      "Aparência"
+    ],
+    "atributos": {
+      "Físico": 5,
+      "Mente": 5,
+      "Destreza": 5,
+      "Força de Vontade": 5
+    },
+    "recursos": {
+      "Pontos de Vida (PV)": {
+        "atual": 10,
+        "maximo": 10
+      },
+      "Qi": {
+        "atual": 0,
+        "maximo": 0
+      },
+      "Pontos de Destino": 10
+    },
+    "cultivo": {
+      "Reino atual": "Reino Embrionário",
+      "Estágio atual": "",
+      "Método de cultivo": "Só no segundo reino",
+      "Tipo de Qi": "Só no segundo reino",
+      "Sentido espiritual / alcance": "só no quinto estágio do primeiro reino"
+    },
+    "xp_por_sessao": [
+      {
+        "atividade": "Participou de uma nova sessão",
+        "xp_base": 1
+      },
+      {
+        "atividade": "Enfrentou um desafio fácil",
+        "xp_base": 1
+      },
+      {
+        "atividade": "Enfrentou um desafio médio",
+        "xp_base": 2
+      },
+      {
+        "atividade": "Enfrentou um desafio difícil",
+        "xp_base": 3
+      },
+      {
+        "atividade": "Interpretou o personagem (Roleplay)",
+        "xp_base": 0
+      },
+      {
+        "atividade": "Buscou desenvolver uma das 1001 Artes",
+        "xp_base": 1
+      },
+      {
+        "atividade": "Explorou o mundo ou novos locais",
+        "xp_base": 1
+      },
+      {
+        "atividade": "Sobreviveu a uma situação de quase morte",
+        "xp_base": 1
+      },
+      {
+        "atividade": "Evento marcante",
+        "xp_base": 0
+      }
+    ],
+    "requisitos_xp": [
+      {
+        "reino": "Reino Embrionário",
+        "estagio": "1º Chakra (C1)",
+        "xp": 3
+      },
+      {
+        "reino": "Reino Embrionário",
+        "estagio": "2º Chakra (C2)",
+        "xp": 2
+      },
+      {
+        "reino": "Reino Embrionário",
+        "estagio": "3º Chakra (C3)",
+        "xp": 4
+      },
+      {
+        "reino": "Reino Embrionário",
+        "estagio": "4º Chakra (C4)",
+        "xp": 3
+      },
+      {
+        "reino": "Reino Embrionário",
+        "estagio": "5º Chakra (C5)",
+        "xp": 5
+      },
+      {
+        "reino": "Reino Embrionário",
+        "estagio": "6º Chakra (C6)",
+        "xp": 2
+      },
+      {
+        "reino": "Reino do Cultivo de Qi",
+        "estagio": "1ª Camada",
+        "xp": 10
+      },
+      {
+        "reino": "Reino do Cultivo de Qi",
+        "estagio": "2ª Camada",
+        "xp": 3
+      },
+      {
+        "reino": "Reino do Cultivo de Qi",
+        "estagio": "3ª Camada",
+        "xp": 3
+      },
+      {
+        "reino": "Reino do Cultivo de Qi",
+        "estagio": "4ª Camada",
+        "xp": 4
+      },
+      {
+        "reino": "Reino do Cultivo de Qi",
+        "estagio": "5ª Camada",
+        "xp": 4
+      },
+      {
+        "reino": "Reino do Cultivo de Qi",
+        "estagio": "6ª Camada",
+        "xp": 4
+      },
+      {
+        "reino": "Reino do Cultivo de Qi",
+        "estagio": "7ª Camada",
+        "xp": 5
+      },
+      {
+        "reino": "Reino do Cultivo de Qi",
+        "estagio": "8ª Camada",
+        "xp": 6
+      },
+      {
+        "reino": "Reino do Cultivo de Qi",
+        "estagio": "9ª Camada",
+        "xp": 7
+      }
+    ]
+  }
+}
