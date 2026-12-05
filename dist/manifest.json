@@ -1,0 +1,14 @@
+{
+  "name": "Mundo de Cultivo",
+  "version": "0.1.0",
+  "manifest_version": 1,
+  "description": "Fichas individuais de personagem para o RPG Mundo de Cultivo.",
+  "author": "Mundo de Cultivo",
+  "action": {
+    "title": "Ficha",
+    "icon": "/icon.svg",
+    "popover": "/index.html",
+    "width": 520,
+    "height": 760
+  }
+}

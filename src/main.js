@@ -20,38 +20,13 @@ const XP_STAGES = [
   ["Reino do Cultivo de Qi","7ª Camada",5],["Reino do Cultivo de Qi","8ª Camada",6],
   ["Reino do Cultivo de Qi","9ª Camada",7]
 ];
-const POSITIVE = [
-  ["Chama Alquímica Básica",5,"Concede chama alquímica básica, permitindo atividades alquímicas que exigem chama própria."],
-  ["Dote da Criação",7,"Concede capacidade de criar artefatos."],
-  ["Físico do Grande Guerreiro",4,"+3 Físico."],
-  ["Sentido Espiritual Precoce",6,"Sentido espiritual rudimentar, valor 1 em cada chakra; ao alcançar o quinto chakra, passa a ser 10."],
-  ["Constituição Robusta",3,"+5 PV máximos."],["Memória Excepcional",3,"Facilidade extraordinária para memorizar informações, ensinamentos e técnicas."],
-  ["Afinidade Elemental",4,"Afinidade natural com um elemento, facilitando aprendizado e utilização de técnicas relacionadas."],
-  ["Ossos de Jade",5,"Constituição óssea excepcionalmente resistente."],
-  ["Compreensão Natural",5,"Facilidade para compreender princípios complexos de cultivo e técnicas."],
-  ["Sangue Espiritual",6,"Sangue com propriedades espirituais incomuns, potencialmente útil em práticas especiais."],
-  ["Longevidade Natural",4,"Expectativa de vida naturalmente superior à de humanos comuns."],
-  ["Afinidade Alquímica",4,"Talento natural para compreender e executar processos alquímicos."]
-];
-const NEGATIVE = [
-  ["Constituição Frágil",3,"Constituição debilitada e maior vulnerabilidade a doenças e enfermidades."],
-  ["Corpo Doentio",2,"Condição crônica que prejudica o bem-estar físico."],
-  ["Memória Ruim",2,"Dificuldade para memorizar informações e ensinamentos."],
-  ["Baixa Compreensão",3,"Dificuldade para compreender princípios complexos e adquirir conhecimentos."],
-  ["Espírito Instável",4,"Dificuldade para manter estabilidade espiritual sob pressão."],
-  ["Corpo Desajeitado",2,"Dificuldade de coordenação motora e precisão."],
-  ["Vontade Fraca",3,"Dificuldade para resistir a pressões psicológicas, tentações e intimidação."],
-  ["Má Sorte",4,"Frequentemente envolvido em situações desfavoráveis e acontecimentos inconvenientes."],
-  ["Constituição Sem Afinidade",3,"Dificuldade natural para desenvolver determinadas práticas relacionadas ao cultivo."],
-  ["Sono Profundo",1,"Dificuldade para despertar rapidamente e pode não perceber acontecimentos durante o sono."]
-];
 const PROFICIENCY_LEVELS = ["Não iniciado","Iniciante","Amador","Intermediário","Avançado","Especialista","Mestre","Grão-mestre","Pseudo-santo","Santo"];
 const defaultSheet = () => ({
   name:"", age:"", sex:"", appearance:"",
-  attrs:{fisico:5,mente:5,destreza:5,vontade:5},
+  attrs:{fisico:5,mente:5,destreza:5,vontade:5}, attributeBudget:25, destinyBonus:0,
   resources:{pv:10,pvMax:10,qi:0,qiMax:0,destiny:10},
   cultivation:{realm:"Reino Embrionário",stage:"",method:"Só no segundo reino",qiType:"Só no segundo reino",spiritualSense:"só no quinto estágio do primeiro reino"},
-  proficiencies:[], arts:[], traitsPositive:[], traitsNegative:[],
+  proficiencies:[], arts:[], traits:[],
   xp:{earned:0,adjustment:0,checks:XP_TASKS.map(()=>false), history:[]},
   notes:""
 });
@@ -65,11 +40,12 @@ const playerLabel = p => p?.name || p?.id || "Jogador";
 
 function freshSheet(){ return defaultSheet(); }
 async function loadRoomData(){
-  const meta = await OBR.scene.getMetadata();
+  const meta = await OBR.room.getMetadata();
   roomData = meta[KEY] && typeof meta[KEY]==="object" ? meta[KEY] : {};
+  if(!Object.keys(roomData).length){const old=(await OBR.scene.getMetadata())[KEY];if(old&&typeof old==="object"){roomData=old;await saveRoomData();}}
 }
 async function saveRoomData(){
-  await OBR.scene.setMetadata({[KEY]:roomData});
+  await OBR.room.setMetadata({[KEY]:roomData});
 }
 function currentRecord(){
   if(!roomData[currentUser]) roomData[currentUser]={ownerId:currentUser,ownerName:"",sheet:freshSheet(),updatedAt:Date.now()};
@@ -103,24 +79,27 @@ function render(){
   bind();
 }
 function renderSheet(s,readonly){
+  s.attrs ||= {fisico:5,mente:5,destreza:5,vontade:5}; s.resources ||= {pv:10,pvMax:10,qi:0,qiMax:0,destiny:10};
+  s.attributeBudget ??= 25; s.destinyBonus ??= 0;
+  s.traits ||= [...(s.traitsPositive||[]).map(name=>({name,effect:"",kind:"positive",status:"approved",cost:0})),...(s.traitsNegative||[]).map(name=>({name,effect:"",kind:"negative",status:"approved",cost:0}))];
   const dis=readonly?'disabled':'';
   const attrTotal=Object.values(s.attrs||{}).reduce((a,b)=>a+n(b),0);
   const xpBase=XP_TASKS.reduce((sum,t,i)=>sum+(s.xp?.checks?.[i]?t[1]:0),0);
   const xpTotal=xpBase+n(s.xp?.adjustment);
   const arts=(s.arts||[]);
   const profs=(s.proficiencies||[]);
-  const positives=(s.traitsPositive||[]);
-  const negatives=(s.traitsNegative||[]);
+  const traits=s.traits;
   const identification=`<div class="grid two">${field("Nome","name",s.name,"text",dis)}${field("Idade","age",s.age,"number",dis)}${field("Sexo","sex",s.sex,"text",dis)}${field("Aparência","appearance",s.appearance,"text",dis+" class='wide'")}</div>`;
-  const attributes=`<div class="attr-grid">${attrCard("fisico","Físico",s.attrs.fisico)}${attrCard("mente","Mente",s.attrs.mente)}${attrCard("destreza","Destreza",s.attrs.destreza)}${attrCard("vontade","Força de Vontade",s.attrs.vontade)}</div><div class="summary-line"><span>Total de atributos</span><strong>${attrTotal}</strong><span class="muted">Base: 20 · Pontos extras iniciais: 5</span></div>`;
-  const resources=`<div class="grid three">${field("PV atual","resources.pv",s.resources.pv,"number",dis)}${field("PV máximo","resources.pvMax",s.resources.pvMax,"number",dis)}${field("Qi atual","resources.qi",s.resources.qi,"number",dis)}${field("Qi máximo","resources.qiMax",s.resources.qiMax,"number",dis)}${field("Pontos de Destino","resources.destiny",s.resources.destiny,"number",dis)}</div><p class="hint">A ficha mantém os valores atuais e máximos editáveis. Bônus automáticos de atributos/características ainda precisam ser confirmados antes de alterar os máximos.</p>`;
+  const attributes=`<div class="attr-grid">${attrCard("fisico","Físico",s.attrs.fisico)}${attrCard("mente","Mente",s.attrs.mente)}${attrCard("destreza","Destreza",s.attrs.destreza)}${attrCard("vontade","Força de Vontade",s.attrs.vontade)}</div><div class="summary-line"><span>Atributos usados / disponíveis</span><strong>${attrTotal} / ${n(s.attributeBudget)}</strong>${isGM()&&!readonly?'<button class="secondary" data-add-points="attributes">+ Adicionar pontos</button>':''}</div>`;
+  const approved=traits.filter(t=>t.status==="approved"); const destinyTotal=10+n(s.destinyBonus)+approved.reduce((sum,t)=>sum+(t.kind==="negative"?n(t.cost):-n(t.cost)),0);
+  const resources=`<div class="grid three">${field("PV atual","resources.pv",s.resources.pv,"number",dis)}${field("PV máximo","resources.pvMax",s.resources.pvMax,"number",dis)}${field("Qi atual","resources.qi",s.resources.qi,"number",dis)}${field("Qi máximo","resources.qiMax",s.resources.qiMax,"number",dis)}<div class="metric"><span>Pontos de Destino</span><strong>${destinyTotal}</strong></div>${isGM()&&!readonly?'<button class="secondary" data-add-points="destiny">+ Adicionar pontos de Destino</button>':''}</div>`;
   const cult=`<div class="grid two">${field("Reino atual","cultivation.realm",s.cultivation.realm,"text",dis)}${field("Estágio atual","cultivation.stage",s.cultivation.stage,"text",dis)}${field("Método de cultivo","cultivation.method",s.cultivation.method,"text",dis)}${field("Tipo de Qi","cultivation.qiType",s.cultivation.qiType,"text",dis)}${field("Sentido espiritual / alcance","cultivation.spiritualSense",s.cultivation.spiritualSense,"text",dis+" class='wide'")}</div>`;
   const xpRows=XP_TASKS.map((t,i)=>`<label class="check-row"><input type="checkbox" data-xp="${i}" ${s.xp.checks?.[i]?"checked":""} ${dis}><span>${t[0]}</span><b>${t[1]} XP</b></label>`).join("");
-  const xp=`<div class="checklist">${xpRows}</div><div class="grid two">${field("Ajuste adicional de XP (Mestre)","xp.adjustment",s.xp.adjustment,"number",dis)}<div class="metric"><span>XP da sessão</span><strong>${xpTotal}</strong><small>Base ${xpBase} + ajuste ${n(s.xp.adjustment)}</small></div></div><details><summary>XP necessário para avançar</summary><div class="stage-list">${XP_STAGES.map(x=>`<div><span>${x[0]} · ${x[1]}</span><b>${x[2]} XP</b></div>`).join("")}</div></details>`;
+  const xp=`<div class="grid two"><div class="metric"><span>XP da sessão</span><strong>${xpTotal}</strong><small>Base ${xpBase} + ajuste ${n(s.xp.adjustment)}</small></div>${isGM()&&!readonly?'<button class="secondary" id="open-progression">Abrir checklist do mestre</button>':''}</div>`;
   const profBody=`<div id="prof-list">${profs.map((p,i)=>`<div class="repeat-row"><input data-array="proficiencies" data-index="${i}" data-key="name" placeholder="Nome da proficiência" value="${esc(p.name||"")}" ${dis}><select data-array="proficiencies" data-index="${i}" data-key="level" ${dis}>${PROFICIENCY_LEVELS.map((l,j)=>`<option ${p.level===j?"selected":""} value="${j}">${l}</option>`).join("")}</select>${readonly?"":`<button class="icon-btn" data-remove="proficiencies" data-index="${i}">×</button>`}</div>`).join("")}</div>${readonly?"":'<button class="secondary" data-add="proficiencies">+ Adicionar proficiência</button>'}`;
   const artBody=`<div id="art-list">${arts.map((a,i)=>`<div class="art-row"><input data-array="arts" data-index="${i}" data-key="name" placeholder="Arte / Proficiência" value="${esc(a.name||"")}" ${dis}><input data-array="arts" data-index="${i}" data-key="category" placeholder="Categoria" value="${esc(a.category||"")}" ${dis}><input data-array="arts" data-index="${i}" data-key="level" type="number" min="0" max="9" value="${n(a.level)}" ${dis}><input data-array="arts" data-index="${i}" data-key="notes" placeholder="Observações" value="${esc(a.notes||"")}" ${dis}>${readonly?"":`<button class="icon-btn" data-remove="arts" data-index="${i}">×</button>`}</div>`).join("")}</div>${readonly?"":'<button class="secondary" data-add="arts">+ Adicionar arte</button>'}<p class="hint">Níveis de 0 a 9. Manifestações registradas no sistema: 3 = aura, 5 = Qi, 7 = essência, 9 = intenção.</p>`;
-  const traitRows=(items,kind)=>items.map((name,i)=>`<div class="trait-row"><span>${esc(name)}</span><small>${kind==="positive"?"Característica positiva":"Característica negativa"}</small>${readonly?"":`<button class="icon-btn" data-trait-remove="${kind}" data-index="${i}">×</button>`}</div>`).join("");
-  const traitCatalog=(list,kind)=>`<details><summary>Adicionar característica (${kind==="positive"?"positiva":"negativa"})</summary><div class="catalog">${list.map((t,i)=>`<button class="catalog-item" data-trait-add="${kind}" data-index="${i}"><span>${esc(t[0])}</span><small>${kind==="positive"?"Custo":"Pontos recebidos"}: ${t[1]} PD</small><em>${esc(t[2])}</em></button>`).join("")}</div></details>`;
+  const traitRows=traits.map((t,i)=>`<div class="trait-row">${!readonly&&isGM()&&t.status==="pending"?`<div class="trait-edit"><input data-trait-text="${i}" data-key="name" value="${esc(t.name)}" aria-label="Nome"><textarea data-trait-text="${i}" data-key="effect" rows="2" aria-label="Efeito">${esc(t.effect||"")}</textarea></div>`:`<span><b>${esc(t.name)}</b><br><small>${esc(t.effect||"")}</small></span>`}<small>${t.status==="pending"?"Aguardando aprovação":`${t.kind==="positive"?"Custo":"Ganho"}: ${n(t.cost)} PD`}</small>${!readonly&&isGM()&&t.status==="pending"?`<input data-trait-cost="${i}" type="number" min="0" value="${n(t.cost)}"><button class="secondary" data-trait-approve="${i}">Aprovar</button><button class="icon-btn" data-trait-remove="${i}">×</button>`:""}${!readonly&&!isGM()&&t.status==="pending"?`<button class="icon-btn" data-trait-remove="${i}">×</button>`:""}</div>`).join("");
+  const traitForm=!readonly&&!isGM()?'<div class="grid two"><label class="field"><span>Nome</span><input id="trait-name" placeholder="Nome da característica"></label><label class="field"><span>Tipo</span><select id="trait-kind"><option value="positive">Positiva</option><option value="negative">Negativa</option></select></label><label class="field wide"><span>Efeito desejado</span><textarea id="trait-effect" rows="2"></textarea></label></div><button class="secondary" id="trait-propose">+ Adicionar nova característica</button>':'';
   const notes=`<label class="field"><span>Anotações</span><textarea data-path="notes" rows="4" ${dis}>${esc(s.notes||"")}</textarea></label>`;
   return `<div class="sheet-title"><div><div class="eyebrow">${isGM()?"MODO MESTRE":"SUA PERSONAGEM"}</div><h2>${esc(s.name||"Nova personagem")}</h2></div>${readonly?'<span class="read-only">Somente leitura</span>':'<button class="primary" id="new-sheet">Reiniciar ficha</button>'}</div>
     ${section("Identificação",identification)}
@@ -130,7 +109,7 @@ function renderSheet(s,readonly){
     ${section("Proficiências",profBody)}
     ${section("1001 Artes",artBody,"Registro de artes e técnicas")}
     ${section("Progressão",xp)}
-    ${section("Características",`<h3>Positivas</h3>${traitRows(positives,"positive")}${traitCatalog(POSITIVE,"positive")}<h3>Negativas</h3>${traitRows(negatives,"negative")}${traitCatalog(NEGATIVE,"negative")}`)}
+    ${section("Destino",`<div class="summary-line"><span>Pontos disponíveis</span><strong>${destinyTotal}</strong>${isGM()&&!readonly?'<button class="secondary" data-add-points="destiny">+ Adicionar pontos</button>':''}</div>${traitRows||'<p class="muted">Nenhuma característica cadastrada.</p>'}${traitForm}`)}
     ${section("Anotações",notes)}
     ${readonly?"":'<div class="save-line"><span id="save-status">Alterações são salvas automaticamente.</span><button class="primary" id="save-now">Salvar ficha</button></div>'}`;
 }
@@ -151,49 +130,28 @@ async function persist(){
   const status=$("#save-status"); if(status) status.textContent="Salvo no Owlbear Rodeo.";
 }
 function bind(){
-  $$("[data-select]").forEach(b=>b.addEventListener("click",()=>{selectedId=b.dataset.select;render();}));
-  $$("[data-path]").forEach(el=>el.addEventListener("change",async()=>{
-    const target=editableSheet(); if(!target) return;
-    setPath(target,el.dataset.path,el.type==="checkbox"?el.checked:el.value);
-    await persist(); render();
+  $$ ("[data-select]").forEach(b=>b.addEventListener("click",()=>{selectedId=b.dataset.select;render();}));
+  $$ ("[data-path]").forEach(el=>el.addEventListener("change",async()=>{
+    const target=editableSheet(); if(!target)return; const path=el.dataset.path;
+    if(path.startsWith("attrs.")){const key=path.slice(6),prior=n(target.attrs[key]),next=Math.max(3,n(el.value));if(Object.values(target.attrs).reduce((a,v)=>a+n(v),0)-prior+next>n(target.attributeBudget)){alert("Pontos de atributos insuficientes. Peça ao mestre para adicionar pontos.");render();return;}el.value=next;}
+    if(path.startsWith("resources.")&&!isGM()){alert("Somente o mestre pode alterar recursos.");render();return;}
+    setPath(target,path,el.type==="checkbox"?el.checked:el.value);await persist();render();
   }));
-  $$("[data-xp]").forEach(el=>el.addEventListener("change",async()=>{
-    const target=editableSheet(); if(!target) return;
-    target.xp.checks[Number(el.dataset.xp)]=el.checked; await persist(); render();
-  }));
-  $$("[data-array]").forEach(el=>el.addEventListener("change",async()=>{
-    const target=editableSheet(); if(!target) return;
-    const arr=target[el.dataset.array], item=arr[Number(el.dataset.index)];
-    item[el.dataset.key]=el.dataset.key==="level"?n(el.value):el.value; await persist(); render();
-  }));
-  $$("[data-add]").forEach(b=>b.addEventListener("click",async()=>{
-    const target=editableSheet(); if(!target) return;
-    const k=b.dataset.add; target[k].push(k==="arts"?{name:"",category:"",level:0,notes:""}:{name:"",level:0}); await persist(); render();
-  }));
-  $$("[data-remove]").forEach(b=>b.addEventListener("click",async()=>{
-    const target=editableSheet(); if(!target) return;
-    target[b.dataset.remove].splice(Number(b.dataset.index),1); await persist(); render();
-  }));
-  $$("[data-trait-add]").forEach(b=>b.addEventListener("click",async()=>{
-    const list=b.dataset.traitAdd==="positive"?POSITIVE:NEGATIVE;
-    const active=editableSheet(); if(!active) return;
-    const target=b.dataset.traitAdd==="positive"?active.traitsPositive:active.traitsNegative;
-    const name=list[Number(b.dataset.index)][0]; if(!target.includes(name)) target.push(name);
-    await persist(); render();
-  }));
-  $$("[data-trait-remove]").forEach(b=>b.addEventListener("click",async()=>{
-    const active=editableSheet(); if(!active) return;
-    const target=b.dataset.traitRemove==="positive"?active.traitsPositive:active.traitsNegative;
-    target.splice(Number(b.dataset.index),1); await persist(); render();
-  }));
-  $("#new-sheet")?.addEventListener("click",async()=>{
-    if(confirm("Reiniciar a ficha? Isso apagará os dados atuais deste personagem.")){
-      if(isGM()) roomData[selectedId].sheet=freshSheet(); else sheet=freshSheet();
-      await persist();render();
-    }
-  });
+  $$ ("[data-xp]").forEach(el=>el.addEventListener("change",async()=>{const t=editableSheet();if(!t||!isGM())return;t.xp.checks[Number(el.dataset.xp)]=el.checked;await persist();}));
+  $$ ("[data-array]").forEach(el=>el.addEventListener("change",async()=>{const t=editableSheet();if(!t)return;const item=t[el.dataset.array][Number(el.dataset.index)];item[el.dataset.key]=el.dataset.key==="level"?n(el.value):el.value;await persist();render();}));
+  $$ ("[data-add]").forEach(b=>b.addEventListener("click",async()=>{const t=editableSheet();if(!t)return;const k=b.dataset.add;t[k].push(k==="arts"?{name:"",category:"",level:0,notes:""}:{name:"",level:0});await persist();render();}));
+  $$ ("[data-remove]").forEach(b=>b.addEventListener("click",async()=>{const t=editableSheet();if(!t)return;t[b.dataset.remove].splice(Number(b.dataset.index),1);await persist();render();}));
+  $$ ("[data-trait-remove]").forEach(b=>b.addEventListener("click",async()=>{const t=editableSheet();if(!t)return;t.traits.splice(Number(b.dataset.index),1);await persist();render();}));
+  $$ ("[data-add-points]").forEach(b=>b.addEventListener("click",async()=>{const t=editableSheet(),amount=Number(prompt("Quantos pontos adicionar?","1"));if(!Number.isFinite(amount)||amount<=0)return;if(b.dataset.addPoints==="attributes")t.attributeBudget=n(t.attributeBudget)+amount;else t.destinyBonus=n(t.destinyBonus)+amount;await persist();render();}));
+  $$ ("[data-trait-cost]").forEach(el=>el.addEventListener("change",async()=>{const t=editableSheet();t.traits[Number(el.dataset.traitCost)].cost=Math.max(0,n(el.value));await persist();}));
+  $$ ("[data-trait-text]").forEach(el=>el.addEventListener("change",async()=>{const t=editableSheet().traits[Number(el.dataset.traitText)];t[el.dataset.key]=el.value.trim();await persist();}));
+  $$ ("[data-trait-approve]").forEach(b=>b.addEventListener("click",async()=>{const t=editableSheet(),trait=t.traits[Number(b.dataset.traitApprove)],total=10+n(t.destinyBonus)+t.traits.filter(x=>x.status==="approved").reduce((a,x)=>a+(x.kind==="negative"?n(x.cost):-n(x.cost)),0);if(trait.kind==="positive"&&n(trait.cost)>total){alert("Pontos de Destino insuficientes para aprovar.");return;}trait.status="approved";await persist();render();}));
+  $("#trait-propose")?.addEventListener("click",async()=>{const name=$("#trait-name").value.trim(),effect=$("#trait-effect").value.trim();if(!name||!effect){alert("Preencha nome e efeito.");return;}const t=editableSheet();t.traits.push({name,effect,kind:$("#trait-kind").value,status:"pending",cost:0});await persist();render();});
+  $("#open-progression")?.addEventListener("click",()=>{const t=editableSheet(), rows=XP_TASKS.map((x,i)=>`<label class="check-row"><input type="checkbox" data-xp="${i}" ${t.xp.checks?.[i]?"checked":""}><span>${x[0]}</span><b>${x[1]} XP</b></label>`).join("");document.body.insertAdjacentHTML("beforeend",`<div class="modal-backdrop" id="progress-modal"><section class="panel modal-panel"><div class="section-head"><h2>Checklist de progressão</h2><button class="icon-btn" id="close-progression">×</button></div><div id="progress-list">${rows}</div><label class="field"><span>Ajuste de XP do mestre</span><input id="xp-adjustment" type="number" value="${n(t.xp.adjustment)}"></label></section></div>`);$("#close-progression").onclick=()=>$("#progress-modal").remove();$("#progress-modal").onclick=e=>{if(e.target.id==="progress-modal")e.target.remove();};$$("#progress-list [data-xp]").forEach(e=>e.onchange=async()=>{t.xp.checks[Number(e.dataset.xp)]=e.checked;await persist();});$("#xp-adjustment").onchange=async e=>{t.xp.adjustment=n(e.target.value);await persist();};});
+  $("#new-sheet")?.addEventListener("click",async()=>{if(confirm("Reiniciar a ficha? Isso apagará os dados atuais deste personagem.")){if(isGM())roomData[selectedId].sheet=freshSheet();else sheet=freshSheet();await persist();render();}});
   $("#save-now")?.addEventListener("click",persist);
 }
+
 function $$(s){return [...document.querySelectorAll(s)];}
 
 async function start(){
@@ -213,7 +171,7 @@ async function start(){
       await saveRoomData();
     }
     render();
-    OBR.scene.onMetadataChange(async meta=>{
+    OBR.room.onMetadataChange(async meta=>{
       roomData=meta[KEY]&&typeof meta[KEY]==="object"?meta[KEY]:{};
       if(!isGM()) sheet=roomData[currentUser]?.sheet||sheet;
       render();
