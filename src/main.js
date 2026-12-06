@@ -3,6 +3,7 @@ import "./style.css";
 
 const NS = "com.mundodecultivo.sheet";
 const KEY = `${NS}/room-data`;
+const SHEETS_KEY = `${NS}/sheets-config`;
 const MASTER_DATA_KEY = "__master_data__";
 const XP_TASKS = [
   ["Participou de uma nova sessão",1],["Enfrentou um desafio fácil",1],
@@ -25,7 +26,7 @@ const defaultSheet = () => ({
   xp:{earned:0,adjustment:0,checks:XP_TASKS.map(()=>false), history:[]},
   notes:""
 });
-let currentUser, currentName="", role, roomData={}, selectedId=null, selectedIndependentId=null, sheet=null, isReady=false, partyPlayers=[], gmTab="characters", masterCatalogType="destiny", sheetSnapshots={};
+let currentUser, currentName="", role, roomData={}, sheetsConfig=null, sheetsPoll=null, sheetsPollBusy=false, sheetsStatus="", selectedId=null, selectedIndependentId=null, sheet=null, isReady=false, partyPlayers=[], gmTab="characters", masterCatalogType="destiny", roomWriteQueue=Promise.resolve();
 
 const $ = (s,root=document)=>root.querySelector(s);
 const esc = (v="")=>String(v).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -36,15 +37,35 @@ const playerLabel = p => p?.name || p?.id || "Jogador";
 function freshSheet(){ return defaultSheet(); }
 async function loadRoomData(){
   const meta = await OBR.room.getMetadata();
-  roomData = meta[KEY] && typeof meta[KEY]==="object" ? meta[KEY] : {};
+  sheetsConfig=meta[SHEETS_KEY]&&typeof meta[SHEETS_KEY]==="object"?meta[SHEETS_KEY]:null;
+  roomData = sheetsConfig ? await readSheetsRoom(sheetsConfig) : (meta[KEY] && typeof meta[KEY]==="object" ? meta[KEY] : {});
+  if(sheetsConfig)startSheetsPolling();
   if(!Object.keys(roomData).length){const old=(await OBR.scene.getMetadata())[KEY];if(old&&typeof old==="object"){roomData=old;await saveRoomData();}}
 }
+function sheetsApiUrl(config){return config.endpoint.replace(/\/+$/ ,"");}
+function sheetsJsonp(config){return new Promise((resolve,reject)=>{const callback=`__sheet_cb_${crypto.randomUUID().replaceAll("-","")}`,script=document.createElement("script"),timer=setTimeout(()=>finish(new Error("Tempo esgotado ao ler o Google Sheets.")),15000);const finish=(error,result)=>{clearTimeout(timer);delete window[callback];script.remove();error?reject(error):resolve(result);};window[callback]=result=>finish(null,result);script.onerror=()=>finish(new Error("Não foi possível acessar o Apps Script. Confira o link publicado."));script.src=`${sheetsApiUrl(config)}?action=load&room=${encodeURIComponent(config.roomCode)}&callback=${callback}&_=${Date.now()}`;document.head.appendChild(script);});}
+async function readSheetsRoom(config){const result=await sheetsJsonp(config);if(!result?.ok)throw new Error(result?.error||"O Apps Script não conseguiu carregar a ficha.");sheetsStatus="Sincronizado com Google Sheets";return result.data&&typeof result.data==="object"?result.data:{};}
+function startSheetsPolling(){clearInterval(sheetsPoll);if(!sheetsConfig)return;sheetsPoll=setInterval(async()=>{if(sheetsPollBusy)return;sheetsPollBusy=true;try{const remote=await readSheetsRoom(sheetsConfig);if(JSON.stringify(remote)!==JSON.stringify(roomData)){roomData=remote;if(!isGM())sheet=roomData[currentUser]?.sheet||sheet;render();}const status=$(".sheets-config-row span");if(status)status.textContent=sheetsStatus;}catch(error){sheetsStatus=`Falha na sincronização: ${error.message||error}`;const status=$(".sheets-config-row span");if(status)status.textContent=sheetsStatus;}finally{sheetsPollBusy=false;}},5000);}
+function postSheetsRoom(config,payload,action="save"){return new Promise((resolve,reject)=>{const nonce=crypto.randomUUID(),frame=document.createElement("iframe"),form=document.createElement("form"),timer=setTimeout(()=>finish(new Error("Tempo esgotado ao salvar no Google Sheets.")),20000);frame.name=`sheets-write-${nonce}`;frame.hidden=true;form.hidden=true;form.method="POST";form.action=sheetsApiUrl(config);form.target=frame.name;const params={action,room:config.roomCode,requestId:nonce};if(action==="save")params.data=JSON.stringify(payload);for(const [name,value] of Object.entries(params)){const input=document.createElement("input");input.type="hidden";input.name=name;input.value=value;form.appendChild(input);}const onMessage=event=>{if(event.source!==frame.contentWindow||event.data?.source!=="cultivation-sheets"||event.data?.requestId!==nonce)return;event.data.ok?finish(null):finish(new Error(event.data.error||"O Apps Script recusou a gravação."));};const finish=(error)=>{clearTimeout(timer);window.removeEventListener("message",onMessage);form.remove();frame.remove();error?reject(error):(sheetsStatus=action==="clear"?"Dados apagados do Google Sheets":"Salvo no Google Sheets",resolve());};window.addEventListener("message",onMessage);document.body.append(frame,form);form.submit();});}
+async function configureSheets(){
+  const input=prompt("Cole a URL do Apps Script publicado como app da Web (termina em /exec):",sheetsConfig?.endpoint||"");if(!input?.trim())return;
+  const endpoint=input.trim().replace(/\/+$/ ,"");let parsed;try{parsed=new URL(endpoint);}catch{alert("Informe uma URL válida do Apps Script.");return;}if(parsed.protocol!=="https:"||!endpoint.includes("/exec")){alert("Use a URL HTTPS publicada do Apps Script, terminada em /exec.");return;}
+  const config={endpoint,roomCode:sheetsConfig?.roomCode||crypto.randomUUID()};
+  try{const result=await sheetsJsonp(config);if(!result?.ok)throw new Error(result?.error||"Falha ao ler a sala no Apps Script.");if(result.data&&Object.keys(result.data).length){if(!confirm("Já existem dados para esta sala no Google Sheets. Carregar esses dados no lugar da cópia do Owlbear?"))return;roomData=result.data;}else await postSheetsRoom(config,roomData);sheetsConfig=config;sheetsStatus="Conectado ao Google Sheets";await OBR.room.setMetadata({[KEY]:{},[SHEETS_KEY]:config});startSheetsPolling();render();}
+  catch(error){alert(`Não foi possível conectar ao Google Sheets: ${error.message||error}`);}
+}
 async function saveRoomData(){
-  await OBR.room.setMetadata({[KEY]:roomData});
+  if(sheetsConfig){const payload=copyJSON(roomData);roomWriteQueue=roomWriteQueue.catch(()=>{}).then(()=>postSheetsRoom(sheetsConfig,payload));await roomWriteQueue;return;}
+  const data=masterData(),measure=()=>new TextEncoder().encode(JSON.stringify(roomData)).length;
+  const bytes=measure();
+  if(bytes>15000)throw new Error(`A ficha e os dados compartilhados ocupam ${Math.ceil(bytes/1024)} KB. O Owlbear permite até 16 KB de metadados por sala. Exporte fichas ou remova registros para liberar espaço.`);
+  const payload=copyJSON(roomData);
+  roomWriteQueue=roomWriteQueue.catch(()=>{}).then(()=>OBR.room.setMetadata({[KEY]:payload}));
+  await roomWriteQueue;
 }
 function currentRecord(){ return roomData[currentUser] || null; }
-function masterData(){const data=roomData[MASTER_DATA_KEY] ||= {independent:[],catalog:{},recipeTypes:["Forja","Alquimia","Talismãs","Formações"],changeLog:[]};data.independent ||= [];data.catalog ||= {};data.recipeTypes ||= ["Forja","Alquimia","Talismãs","Formações"];data.changeLog ||= [];return data;}
-function activeRecord(){ return isGM() ? (gmTab==="master"||gmTab==="log"?null:gmTab==="independent"?masterData().independent.find(x=>x.id===selectedIndependentId):roomData[selectedId]) : roomData[currentUser]; }
+function masterData(){const data=roomData[MASTER_DATA_KEY] ||= {independent:[],catalog:{},recipeTypes:["Forja","Alquimia","Talismãs","Formações"]};delete data.changeLog;data.independent ||= [];data.catalog ||= {};data.recipeTypes ||= ["Forja","Alquimia","Talismãs","Formações"];return data;}
+function activeRecord(){ return isGM() ? (gmTab==="master"?null:gmTab==="independent"?masterData().independent.find(x=>x.id===selectedIndependentId):roomData[selectedId]) : roomData[currentUser]; }
 function activeSheet(){ return activeRecord()?.sheet || freshSheet(); }
 function editableSheet(){ return isGM() ? activeRecord()?.sheet : sheet; }
 function catalogName(v){return String(v||"").trim().toLocaleLowerCase("pt-BR");}
@@ -75,19 +96,6 @@ function syncCatalogFromSheet(s){
 function inventoryNames(s){return new Set((s.inventory||[]).map(x=>catalogName(x.name)).filter(Boolean));}
 function copyJSON(value){return value==null?value:JSON.parse(JSON.stringify(value));}
 function sheetSnapshotKey(recordId){return isGM()&&gmTab==="independent"?`ind:${recordId}`:String(recordId);}
-function primeSheetSnapshots(){sheetSnapshots={};for(const [id,record] of Object.entries(roomData)){if(id!==MASTER_DATA_KEY&&record?.sheet)sheetSnapshots[String(id)]=copyJSON(record.sheet);}for(const record of masterData().independent)if(record?.sheet)sheetSnapshots[`ind:${record.id}`]=copyJSON(record.sheet);}
-function compactLogValue(value){if(value===undefined)return "—";if(value===null)return "vazio";if(Array.isArray(value)){const names=value.map(x=>x?.name||x?.kind).filter(Boolean);return `${value.length} registro(s)${names.length?`: ${names.slice(0,5).join(", ")}${names.length>5?"…":""}`:""}`;}if(typeof value==="object"){const out=JSON.stringify(value);return out.length>180?`${out.slice(0,177)}…`:out;}return String(value);}
-function collectChanges(before,after,path="",out=[]){
-  if(JSON.stringify(before)===JSON.stringify(after))return out;
-  const plain=x=>x&&typeof x==="object"&&!Array.isArray(x);
-  if(plain(before)&&plain(after)){for(const key of new Set([...Object.keys(before),...Object.keys(after)]))collectChanges(before[key],after[key],path?`${path}.${key}`:key,out);}
-  else out.push({path:path||"Ficha",before:compactLogValue(before),after:compactLogValue(after)});
-  return out;
-}
-function pushChangeLog(sheetName,changes,action="Alteração"){
-  const log=masterData().changeLog;log.unshift({at:Date.now(),actor:currentName||currentUser||"Mestre",sheet:sheetName||"Ficha sem nome",action,changes});if(log.length>500)log.length=500;
-}
-function logRecordAction(record,action){pushChangeLog(record?.sheet?.name||record?.ownerName,[],action);}
 function addExistingControl(type,s,target){
   const list=masterData().catalog[type]||[],owned=inventoryNames(s),already=target==="inventory"?new Set():new Set((target==="traits"?s.traits:target==="skills"?s.skills:target==="inventory"?s.inventory:s.collections[target]||[]).map(x=>catalogName(x.name)));
   const eligible=list.map((item,index)=>({item,index})).filter(({item})=>(isGM()||owned.has(catalogName(item.name)))&&(!already.has(catalogName(item.name))||target==="inventory"));
@@ -116,11 +124,10 @@ function collectionSection(s,key,title,fields,readonly,defaults,options={}){
 function attrCard(key,label,value,locked=false,min=3){
   return `<label class="attr"><span>${label}</span><input data-path="attrs.${key}" type="number" min="${n(min)}" max="99" value="${n(value)}" ${locked?"disabled":""}></label>`;
 }
-function gmNavigation(){return `<nav class="gm-tabs"><button data-gm-tab="characters" class="${gmTab==="characters"?"active":""}">Fichas dos jogadores</button><button data-gm-tab="independent" class="${gmTab==="independent"?"active":""}">Fichas independentes</button><button data-gm-tab="master" class="${gmTab==="master"?"active":""}">Ficha mestra</button><button data-gm-tab="log" class="${gmTab==="log"?"active":""}">Registro de mudanças</button></nav>`;}
+function gmNavigation(){return `<nav class="gm-tabs"><button data-gm-tab="characters" class="${gmTab==="characters"?"active":""}">Fichas dos jogadores</button><button data-gm-tab="independent" class="${gmTab==="independent"?"active":""}">Fichas independentes</button><button data-gm-tab="master" class="${gmTab==="master"?"active":""}">Ficha mestra</button></nav>`;}
 function renderTransferTools(){return `<section class="panel transfer-tools"><div class="section-head"><h2>Importar e exportar fichas</h2><small>Disponível apenas para o mestre</small></div><div class="transfer-actions"><button class="secondary" id="export-selected" ${activeRecord()?"":"disabled"}>Exportar ficha selecionada</button><button class="secondary" id="export-all">Exportar todas as fichas</button><button class="secondary" id="choose-import">Importar ficha(s)</button><input id="import-sheets" type="file" accept="application/json,.json" multiple hidden></div></section>`;}
 function safeFileName(value){return String(value||"ficha").normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^a-zA-Z0-9_-]+/g,"-").replace(/^-|-$/g,"").toLowerCase()||"ficha";}
 function downloadJSON(data,name){const blob=new Blob([JSON.stringify(data,null,2)],{type:"application/json"}),url=URL.createObjectURL(blob),link=document.createElement("a");link.href=url;link.download=name;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
-function renderLogTab(){const entries=masterData().changeLog||[];return `<section class="panel"><div class="section-head"><h2>Registro de mudanças</h2><small>${entries.length} registro(s)</small></div>${entries.length?`<div class="audit-list">${entries.map(entry=>`<article class="audit-entry"><div class="audit-heading"><strong>${esc(entry.sheet)}</strong><span>${new Date(entry.at).toLocaleString("pt-BR")}</span></div><div class="audit-meta">${esc(entry.action)} · por ${esc(entry.actor)}</div>${entry.changes?.length?`<ul>${entry.changes.map(change=>`<li><code>${esc(change.path)}</code>: <span>${esc(change.before)}</span> → <span>${esc(change.after)}</span></li>`).join("")}</ul>`:""}</article>`).join("")}</div>`:'<p class="muted">Ainda não há mudanças registradas.</p>'}</section>`;}
 function renderIndependentTab(){
   const records=masterData().independent;
   if(!selectedIndependentId&&records.length)selectedIndependentId=records[0].id;
@@ -135,14 +142,13 @@ function renderMasterTab(){
   const fields=schema.map(([key,label,kind,opts])=>{const options=key==="kind"&&type==="recipes"?data.recipeTypes:opts||[];if(kind==="textarea")return `<label class="field"><span>${label}</span><textarea id="new-catalog-${key}" rows="2"></textarea></label>`;if(kind==="select")return `<label class="field"><span>${label}</span><select id="new-catalog-${key}">${options.map(x=>`<option value="${esc(x)}">${esc(x)}</option>`).join("")}</select></label>`;return `<label class="field"><span>${label}</span><input id="new-catalog-${key}" ${kind==="number"?'type="number" min="0"':''}></label>`;}).join("");
   const rows=items.map((item,i)=>`<div class="catalog-row">${schema.map(([key,label,kind,opts])=>{const options=key==="kind"&&type==="recipes"?data.recipeTypes:opts||[];if(kind==="textarea")return `<label class="field"><span>${label}</span><textarea data-catalog-field="${key}" data-catalog-index="${i}" rows="2">${esc(item[key]||"")}</textarea></label>`;if(kind==="select")return `<label class="field"><span>${label}</span><select data-catalog-field="${key}" data-catalog-index="${i}">${options.map(x=>`<option value="${esc(x)}" ${item[key]===x?"selected":""}>${esc(x)}</option>`).join("")}</select></label>`;return `<label class="field"><span>${label}</span><input data-catalog-field="${key}" data-catalog-index="${i}" ${kind==="number"?'type="number" min="0"':''} value="${esc(item[key]??"")}"></label>`;}).join("")}</div>`).join("");
   const customTypes=type==="recipes"?`<div class="recipe-types"><b>Tipos de receita:</b> ${data.recipeTypes.map(x=>`<span>${esc(x)}</span>`).join(" · ")}</div>`:"";
-  return `<section class="panel"><div class="section-head"><h2>Ficha mestra</h2><small>Catálogo compartilhado da sala</small></div><label class="field"><span>Tipo de registro</span><select id="master-catalog-type">${Object.entries(CATALOG_TITLES).map(([key,label])=>`<option value="${key}" ${type===key?"selected":""}>${label}</option>`).join("")}</select></label><div class="grid two catalog-create">${fields}</div><button class="primary" id="master-add-catalog">+ Adicionar ao catálogo</button>${type==="recipes"?'<button class="secondary" id="add-recipe-type">+ Novo tipo de receita</button>':''}${customTypes}</section><section class="panel"><div class="section-head"><h2>${CATALOG_TITLES[type]}</h2><small>${items.length} registro(s)</small></div>${rows||'<p class="muted">Ainda não há registros neste catálogo.</p>'}</section>`;
+  return `<section class="panel"><div class="section-head"><h2>Ficha mestra</h2><small>Catálogo compartilhado da sala</small></div><div class="sheets-config-row"><span>${esc(sheetsStatus||(sheetsConfig?"Google Sheets conectado":"Salvamento atual: Owlbear"))}</span><button class="secondary" id="configure-sheets">${sheetsConfig?"Alterar Google Sheets":"Conectar Google Sheets"}</button></div><label class="field"><span>Tipo de registro</span><select id="master-catalog-type">${Object.entries(CATALOG_TITLES).map(([key,label])=>`<option value="${key}" ${type===key?"selected":""}>${label}</option>`).join("")}</select></label><div class="grid two catalog-create">${fields}</div><button class="primary" id="master-add-catalog">+ Adicionar ao catálogo</button>${type==="recipes"?'<button class="secondary" id="add-recipe-type">+ Novo tipo de receita</button>':''}${customTypes}</section><section class="panel"><div class="section-head"><h2>${CATALOG_TITLES[type]}</h2><small>${items.length} registro(s)</small></div>${rows||'<p class="muted">Ainda não há registros neste catálogo.</p>'}</section><section class="panel"><h2>Manutenção</h2><p class="muted">Apaga os dados desta extensão da sala e, se conectado, a linha correspondente da planilha.</p><button class="danger" id="clear-extension-data">Limpar dados e metadados</button></section>`;
 }
 function render(){
   const main=$("#main");
   if(!isReady){main.innerHTML='<section class="panel">Aguardando o Owlbear Rodeo…</section>';return;}
   if(isGM()){
     if(gmTab==="master"){main.innerHTML=gmNavigation()+renderMasterTab()+renderTransferTools();bind();return;}
-    if(gmTab==="log"){main.innerHTML=gmNavigation()+renderLogTab()+renderTransferTools();bind();return;}
     if(gmTab==="independent"){main.innerHTML=gmNavigation()+renderIndependentTab()+renderTransferTools();bind();return;}
     const people=Object.entries(roomData).filter(([id,r])=>id!==MASTER_DATA_KEY&&r?.sheet&&r?.ownerId);
     const absent=partyPlayers.filter(p=>!roomData[p.id]);
@@ -203,7 +209,7 @@ function renderSheet(s,readonly){
     ${section("Recursos",resources)}
     ${section("Cultivo",cult)}
     ${section("Artes e proficiências",skillsBody)}
-    ${section("Destino",`<div class="summary-line"><span>Pontos disponíveis</span><strong>${destinyTotal}</strong>${isGM()&&!readonly?'<button class="secondary" data-points-adjust="destiny" data-sign="1">+ Adicionar</button><button class="secondary" data-points-adjust="destiny" data-sign="-1">− Remover</button>':''}</div>${traitRows||'<p class="muted">Nenhuma característica cadastrada.</p>'}${traitForm}${addExistingControl("destiny",s,"traits")}`)}
+    ${section("Destino",`<div class="summary-line"><span>Pontos disponíveis</span><strong>${destinyTotal}</strong>${isGM()&&!readonly?'<button class="secondary" data-points-adjust="destiny" data-sign="1">+ Adicionar</button><button class="secondary" data-points-adjust="destiny" data-sign="-1">− Remover</button>':''}</div>${traitRows||'<p class="muted">Nenhuma característica cadastrada.</p>'}${isGM()&&!readonly?'<button class="secondary" id="force-add-trait">+ Adicionar característica diretamente</button>':''}${traitForm}${addExistingControl("destiny",s,"traits")}`)}
     ${specialtySections}
     ${section("Inventário",inventoryBody)}
     ${section("Anotações",notes)}
@@ -220,30 +226,28 @@ function setPath(obj,path,value){
 async function persist(){
   const rec=activeRecord(); if(!rec) return;
   const active=editableSheet(); if(!active) return;
-  const recordId=isGM()&&gmTab==="independent"?`ind:${selectedIndependentId}`:String(isGM()?selectedId:currentUser);
-  const before=sheetSnapshots[recordId]||copyJSON(active),changes=collectChanges(before,active);
-  if(changes.length)pushChangeLog(active.name||rec.ownerName,changes);
-  sheetSnapshots[recordId]=copyJSON(active);
   rec.sheet=active; rec.updatedAt=Date.now(); rec.ownerName=active.name||rec.ownerName||"Jogador";
   if(!isGM()) roomData[currentUser]=rec;
   syncCatalogFromSheet(active);
-  await saveRoomData();
-  const status=$("#save-status"); if(status) status.textContent="Salvo no Owlbear Rodeo.";
+  try{await saveRoomData();const status=$("#save-status");if(status)status.textContent=sheetsConfig?"Salvo no Google Sheets.":"Salvo no Owlbear Rodeo.";}
+  catch(error){const status=$("#save-status");if(status)status.textContent=`Falha ao salvar: ${error.message||error}`;console.error("Falha ao salvar dados da ficha",error);}
 }
 function bind(){
   $$ ("[data-gm-tab]").forEach(b=>b.addEventListener("click",()=>{gmTab=b.dataset.gmTab;render();}));
+  $("#configure-sheets")?.addEventListener("click",configureSheets);
+  $("#clear-extension-data")?.addEventListener("click",async()=>{if(!isGM())return;if(!confirm("Apagar todas as fichas e dados desta extensão nesta sala? Isso também apaga a linha da planilha conectada."))return;try{if(sheetsConfig)await postSheetsRoom(sheetsConfig,{},"clear");clearInterval(sheetsPoll);sheetsConfig=null;roomData={};sheet=null;selectedId=null;selectedIndependentId=null;await OBR.room.setMetadata({[KEY]:{},[SHEETS_KEY]:null});await OBR.scene.setMetadata({[KEY]:{}});sheetsStatus="Dados apagados";render();}catch(error){alert(`Não foi possível limpar os dados: ${error.message||error}`);}});
   $$ ("[data-select]").forEach(b=>b.addEventListener("click",()=>{selectedId=b.dataset.select;render();}));
   $$ ("[data-select-independent]").forEach(b=>b.addEventListener("click",()=>{selectedIndependentId=b.dataset.selectIndependent;render();}));
   $("#lock-identity")?.addEventListener("click",async()=>{const t=editableSheet();if(!t||isGM())return;t.identityLocked=true;await persist();render();});
   $("#choose-import")?.addEventListener("click",()=>{if(isGM())$("#import-sheets")?.click();});
   $("#export-selected")?.addEventListener("click",()=>{if(!isGM())return;const record=activeRecord();if(record)downloadJSON({format:"mundo-cultivo-sheet",version:1,exportedAt:new Date().toISOString(),ownerName:record.ownerName||"",sheet:record.sheet},`${safeFileName(record.sheet?.name||"ficha")}.json`);});
   $("#export-all")?.addEventListener("click",()=>{if(!isGM())return;const records=Object.entries(roomData).filter(([id,r])=>id!==MASTER_DATA_KEY&&r?.sheet).map(([,r])=>({ownerName:r.ownerName||"",sheet:r.sheet})).concat(masterData().independent.map(r=>({ownerName:r.ownerName||"",sheet:r.sheet})));downloadJSON({format:"mundo-cultivo-backup",version:1,exportedAt:new Date().toISOString(),sheets:records},"fichas-mundo-cultivo.json");});
-  $("#import-sheets")?.addEventListener("change",async e=>{if(!isGM())return;const files=[...e.target.files||[]];if(!files.length)return;let imported=0;try{for(const file of files){const parsed=JSON.parse(await file.text());const candidates=parsed.format==="mundo-cultivo-backup"?parsed.sheets||[]:parsed.format==="mundo-cultivo-sheet"?[parsed]:parsed.sheet?[parsed]:parsed.attrs||parsed.name?[{sheet:parsed}]:[];for(const candidate of candidates){const incoming=candidate.sheet||candidate;if(!incoming||typeof incoming!=="object")continue;const normalized={...freshSheet(),...copyJSON(incoming),attrs:{...freshSheet().attrs,...incoming.attrs},resources:{...freshSheet().resources,...incoming.resources},cultivation:{...freshSheet().cultivation,...incoming.cultivation},xp:{...freshSheet().xp,...incoming.xp},collections:{...freshSheet().collections,...incoming.collections},collectionVisible:{...freshSheet().collectionVisible,...incoming.collectionVisible}};normalized.name=String(normalized.name||candidate.ownerName||"Ficha importada");const id=`ind-${crypto.randomUUID?.()||Date.now().toString(36)+Math.random().toString(36).slice(2)}`;const record={id,ownerName:candidate.ownerName||normalized.name,sheet:normalized,updatedAt:Date.now()};masterData().independent.push(record);sheetSnapshots[`ind:${id}`]=copyJSON(normalized);syncCatalogFromSheet(normalized);pushChangeLog(normalized.name,[],"Ficha importada");imported++;}}if(!imported)throw new Error("Nenhuma ficha reconhecida nos arquivos.");await saveRoomData();alert(`${imported} ficha(s) importada(s) como ficha(s) independente(s).`);gmTab="independent";selectedIndependentId=masterData().independent.at(-1)?.id;render();}catch(error){alert(`Falha ao importar: ${error.message||error}`);}finally{e.target.value="";}});
-  $("#create-own-character")?.addEventListener("click",async()=>{roomData[currentUser]={ownerId:currentUser,ownerName:currentName||currentUser,sheet:freshSheet(),updatedAt:Date.now()};sheet=roomData[currentUser].sheet;sheetSnapshots[String(currentUser)]=copyJSON(sheet);pushChangeLog(sheet.name||currentName,[],"Ficha criada");await saveRoomData();render();});
-  $("#create-character")?.addEventListener("click",async()=>{const id=$("#create-owner").value,p=partyPlayers.find(x=>x.id===id);if(!id||roomData[id])return;roomData[id]={ownerId:id,ownerName:p?.name||id,sheet:freshSheet(),updatedAt:Date.now()};selectedId=id;sheetSnapshots[String(id)]=copyJSON(roomData[id].sheet);pushChangeLog(p?.name||id,[],"Ficha criada");await saveRoomData();render();});
-  $$ ("[data-delete-character]").forEach(b=>b.addEventListener("click",async()=>{const id=b.dataset.deleteCharacter;if(!confirm(`Excluir a ficha de ${roomData[id]?.ownerName||"este jogador"}?`))return;pushChangeLog(roomData[id]?.sheet?.name||roomData[id]?.ownerName,[],"Ficha excluída");delete roomData[id];delete sheetSnapshots[String(id)];if(selectedId===id)selectedId=Object.keys(roomData).find(k=>k!==MASTER_DATA_KEY&&roomData[k]?.ownerId)||null;await saveRoomData();render();}));
-  $("#create-independent")?.addEventListener("click",async()=>{const id=`ind-${crypto.randomUUID?.()||Date.now().toString(36)+Math.random().toString(36).slice(2)}`,record={id,ownerName:"Ficha independente",sheet:freshSheet(),updatedAt:Date.now()};masterData().independent.push(record);selectedIndependentId=id;sheetSnapshots[`ind:${id}`]=copyJSON(record.sheet);pushChangeLog(record.sheet.name,[],"Ficha independente criada");await saveRoomData();render();});
-  $$ ("[data-delete-independent]").forEach(b=>b.addEventListener("click",async()=>{if(!confirm("Excluir esta ficha independente?"))return;const data=masterData(),record=data.independent.find(x=>x.id===b.dataset.deleteIndependent);pushChangeLog(record?.sheet?.name,[],"Ficha independente excluída");data.independent=data.independent.filter(x=>x.id!==b.dataset.deleteIndependent);delete sheetSnapshots[`ind:${b.dataset.deleteIndependent}`];if(selectedIndependentId===b.dataset.deleteIndependent)selectedIndependentId=data.independent[0]?.id||null;await saveRoomData();render();}));
+  $("#import-sheets")?.addEventListener("change",async e=>{if(!isGM())return;const files=[...e.target.files||[]];if(!files.length)return;let imported=0;try{for(const file of files){const parsed=JSON.parse(await file.text());const candidates=parsed.format==="mundo-cultivo-backup"?parsed.sheets||[]:parsed.format==="mundo-cultivo-sheet"?[parsed]:parsed.sheet?[parsed]:parsed.attrs||parsed.name?[{sheet:parsed}]:[];for(const candidate of candidates){const incoming=candidate.sheet||candidate;if(!incoming||typeof incoming!=="object")continue;const normalized={...freshSheet(),...copyJSON(incoming),attrs:{...freshSheet().attrs,...incoming.attrs},resources:{...freshSheet().resources,...incoming.resources},cultivation:{...freshSheet().cultivation,...incoming.cultivation},xp:{...freshSheet().xp,...incoming.xp},collections:{...freshSheet().collections,...incoming.collections},collectionVisible:{...freshSheet().collectionVisible,...incoming.collectionVisible}};normalized.name=String(normalized.name||candidate.ownerName||"Ficha importada");const id=`ind-${crypto.randomUUID?.()||Date.now().toString(36)+Math.random().toString(36).slice(2)}`;const record={id,ownerName:candidate.ownerName||normalized.name,sheet:normalized,updatedAt:Date.now()};masterData().independent.push(record);syncCatalogFromSheet(normalized);imported++;}}if(!imported)throw new Error("Nenhuma ficha reconhecida nos arquivos.");await saveRoomData();alert(`${imported} ficha(s) importada(s) como ficha(s) independente(s).`);gmTab="independent";selectedIndependentId=masterData().independent.at(-1)?.id;render();}catch(error){alert(`Falha ao importar: ${error.message||error}`);}finally{e.target.value="";}});
+  $("#create-own-character")?.addEventListener("click",async()=>{roomData[currentUser]={ownerId:currentUser,ownerName:currentName||currentUser,sheet:freshSheet(),updatedAt:Date.now()};sheet=roomData[currentUser].sheet;await saveRoomData();render();});
+  $("#create-character")?.addEventListener("click",async()=>{const id=$("#create-owner").value,p=partyPlayers.find(x=>x.id===id);if(!id||roomData[id])return;roomData[id]={ownerId:id,ownerName:p?.name||id,sheet:freshSheet(),updatedAt:Date.now()};selectedId=id;await saveRoomData();render();});
+  $$ ("[data-delete-character]").forEach(b=>b.addEventListener("click",async()=>{const id=b.dataset.deleteCharacter;if(!confirm(`Excluir a ficha de ${roomData[id]?.ownerName||"este jogador"}?`))return;delete roomData[id];if(selectedId===id)selectedId=Object.keys(roomData).find(k=>k!==MASTER_DATA_KEY&&roomData[k]?.ownerId)||null;await saveRoomData();render();}));
+  $("#create-independent")?.addEventListener("click",async()=>{const id=`ind-${crypto.randomUUID?.()||Date.now().toString(36)+Math.random().toString(36).slice(2)}`,record={id,ownerName:"Ficha independente",sheet:freshSheet(),updatedAt:Date.now()};masterData().independent.push(record);selectedIndependentId=id;await saveRoomData();render();});
+  $$ ("[data-delete-independent]").forEach(b=>b.addEventListener("click",async()=>{if(!confirm("Excluir esta ficha independente?"))return;const data=masterData(),record=data.independent.find(x=>x.id===b.dataset.deleteIndependent);data.independent=data.independent.filter(x=>x.id!==b.dataset.deleteIndependent);if(selectedIndependentId===b.dataset.deleteIndependent)selectedIndependentId=data.independent[0]?.id||null;await saveRoomData();render();}));
   $("#master-catalog-type")?.addEventListener("change",e=>{masterCatalogType=e.target.value;render();});
   $("#master-add-catalog")?.addEventListener("click",async()=>{const type=masterCatalogType,schema=CATALOG_SCHEMAS[type],item={};for(const [key,,kind] of schema){const el=$(`#new-catalog-${key}`);item[key]=kind==="number"?n(el?.value):el?.value?.trim()||"";}if(!item.name){alert("Informe um nome para o registro.");return;}const entries=masterData().catalog[type]||[];if(entries.some(x=>catalogName(x.name)===catalogName(item.name))){alert("Esse nome já existe na ficha mestra.");return;}addCatalogEntry(type,item);await saveRoomData();render();});
   $$ ("[data-catalog-field]").forEach(el=>el.addEventListener("change",async()=>{const type=masterCatalogType,index=Number(el.dataset.catalogIndex),key=el.dataset.catalogField,value=el.type==="number"?n(el.value):el.value.trim(),items=masterData().catalog[type]||[];if(key==="name"&&items.some((x,i)=>i!==index&&catalogName(x.name)===catalogName(value))){alert("Esse nome já existe na ficha mestra.");render();return;}items[index][key]=value;await saveRoomData();}));
@@ -278,6 +282,7 @@ function bind(){
   $$ ("[data-trait-approve]").forEach(b=>b.addEventListener("click",async()=>{const t=editableSheet(),trait=t.traits[Number(b.dataset.traitApprove)],total=10+n(t.destinyBonus)+t.traits.filter(x=>x.status==="approved").reduce((a,x)=>a+(x.kind==="negative"?n(x.cost):-n(x.cost)),0);if(trait.kind==="positive"&&n(trait.cost)>total){alert("Pontos de Destino insuficientes para propor esse custo.");return;}trait.status="awaiting-player";await persist();render();}));
   $$ ("[data-trait-response]").forEach(b=>b.addEventListener("click",async()=>{const t=editableSheet().traits[Number(b.dataset.traitResponse)];t.status=b.dataset.answer==="accept"?"approved":"declined";await persist();render();}));
   $("#trait-propose")?.addEventListener("click",async()=>{const name=$("#trait-name").value.trim(),effect=$("#trait-effect").value.trim();if(!name||!effect){alert("Preencha nome e efeito.");return;}editableSheet().traits.push({name,effect,kind:$("#trait-kind").value,status:"pending",cost:0});await persist();render();});
+  $("#force-add-trait")?.addEventListener("click",async()=>{if(!isGM())return;const t=editableSheet();if(!t)return;const name=prompt("Nome da característica:")?.trim(),effect=prompt("Efeito da característica:")?.trim();if(!name||!effect)return;if(t.traits.some(x=>catalogName(x.name)===catalogName(name))){alert("Essa característica já está nesta ficha.");return;}const kind=prompt("Tipo: positiva ou negativa?","positiva")?.trim().toLowerCase();if(!["positiva","positive","negativa","negative"].includes(kind)){alert("Informe positiva ou negativa.");return;}const costInput=prompt("Pontos de Destino (custo para positiva; pontos concedidos para negativa):","0");if(costInput===null)return;const cost=Number(costInput);if(!Number.isInteger(cost)||cost<0){alert("Informe uma quantidade inteira de pontos igual ou maior que zero.");return;}t.traits.push({name,effect,kind:kind.startsWith("neg")?"negative":"positive",cost,status:"approved"});await persist();render();});
   $("#open-progression")?.addEventListener("click",()=>{const t=editableSheet(),rows=XP_TASKS.map((x,i)=>`<label class="check-row"><input type="checkbox" data-xp="${i}" ${t.xp.checks[i]?"checked":""}><span>${x[0]}</span><b>${x[1]} XP</b></label>`).join("");document.body.insertAdjacentHTML("beforeend",`<div class="modal-backdrop" id="progress-modal"><section class="panel modal-panel"><div class="section-head"><h2>Checklist de progressão</h2><button class="icon-btn" id="close-progression">×</button></div><div id="progress-list">${rows}</div><label class="field"><span>Ajuste de XP do mestre</span><input id="xp-adjustment" type="number" value="${n(t.xp.adjustment)}"></label><div class="summary-line"><span>XP desta confirmação</span><strong id="xp-pending-total">${XP_TASKS.reduce((a,x,i)=>a+(t.xp.checks[i]?x[1]:0),0)+n(t.xp.adjustment)}</strong></div><button class="primary" id="confirm-progression">Confirmar e adicionar XP</button></section></div>`);const refresh=()=>{const current=editableSheet();$("#xp-pending-total").textContent=XP_TASKS.reduce((a,x,i)=>a+(current.xp.checks[i]?x[1]:0),0)+n(current.xp.adjustment);};$("#close-progression").onclick=()=>$("#progress-modal").remove();$("#progress-modal").onclick=e=>{if(e.target.id==="progress-modal")e.target.remove();};$$("#progress-list [data-xp]").forEach(e=>e.onchange=async()=>{editableSheet().xp.checks[Number(e.dataset.xp)]=e.checked;await persist();refresh();});$("#xp-adjustment").onchange=async e=>{editableSheet().xp.adjustment=n(e.target.value);await persist();refresh();};$("#confirm-progression").onclick=async()=>{const current=editableSheet(),gained=XP_TASKS.reduce((a,x,i)=>a+(current.xp.checks[i]?x[1]:0),0)+n(current.xp.adjustment);current.xp.earned=n(current.xp.earned)+gained;current.xp.history.push({at:Date.now(),amount:gained});current.xp.checks=XP_TASKS.map(()=>false);current.xp.adjustment=0;await persist();$("#progress-modal").remove();render();};});
   $("#new-sheet")?.addEventListener("click",async()=>{if(confirm("Reiniciar a ficha? Isso apagará os dados atuais deste personagem.")){const rec=activeRecord();if(!rec)return;const lockedIdentity=!isGM()&&rec.sheet?.identityLocked?{name:rec.sheet.name,age:rec.sheet.age,sex:rec.sheet.sex,appearance:rec.sheet.appearance,identityLocked:true}:null;rec.sheet=freshSheet();if(lockedIdentity)Object.assign(rec.sheet,lockedIdentity);if(!isGM())sheet=rec.sheet;await persist();render();}});
   $("#save-now")?.addEventListener("click",persist);
@@ -294,7 +299,6 @@ async function start(){
     isReady=true;
     partyPlayers=await OBR.party.getPlayers();
     await loadRoomData();
-    primeSheetSnapshots();
     if(isGM()){
       Object.entries(roomData).forEach(([id,rec])=>{if(id!==MASTER_DATA_KEY&&rec?.sheet)syncCatalogFromSheet(rec.sheet);});
       masterData().independent.forEach(rec=>syncCatalogFromSheet(rec.sheet));
@@ -304,10 +308,12 @@ async function start(){
     }else if(roomData[currentUser]) sheet=roomData[currentUser].sheet||freshSheet();
     render();
     OBR.room.onMetadataChange(async meta=>{
-      roomData=meta[KEY]&&typeof meta[KEY]==="object"?meta[KEY]:{};
-      primeSheetSnapshots();
-      if(!isGM()) sheet=roomData[currentUser]?.sheet||sheet;
-      render();
+      const nextConfig=meta[SHEETS_KEY]&&typeof meta[SHEETS_KEY]==="object"?meta[SHEETS_KEY]:null;
+      if(JSON.stringify(nextConfig)!==JSON.stringify(sheetsConfig)){
+        clearInterval(sheetsPoll);sheetsConfig=nextConfig;
+        try{roomData=sheetsConfig?await readSheetsRoom(sheetsConfig):(meta[KEY]&&typeof meta[KEY]==="object"?meta[KEY]:{});if(sheetsConfig)startSheetsPolling();if(!isGM())sheet=roomData[currentUser]?.sheet||sheet;render();}
+        catch(error){sheetsStatus=`Falha na sincronização: ${error.message||error}`;render();}
+      }else if(!sheetsConfig){roomData=meta[KEY]&&typeof meta[KEY]==="object"?meta[KEY]:{};if(!isGM())sheet=roomData[currentUser]?.sheet||sheet;render();}
     });
     OBR.party.onChange(async players=>{
       partyPlayers=players;
