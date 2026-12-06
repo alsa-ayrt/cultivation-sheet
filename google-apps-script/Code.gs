@@ -65,7 +65,7 @@ function doPost(e) {
 }
 
 function htmlResponse_(result) {
-  const script = "<script>parent.postMessage(" + safeJson_(result) + ", '*');</script>";
+  const script = "<script>(function(){var message=" + safeJson_(result) + ";var current=window;for(var i=0;i<10&&current;i++){try{current.parent.postMessage(message,'*');}catch(error){}if(current===current.parent)break;current=current.parent;}})();</script>";
   return HtmlService.createHtmlOutput(script)
     .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
 }
