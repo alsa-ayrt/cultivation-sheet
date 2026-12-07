@@ -330,7 +330,7 @@ function bind(){
   $$ ("[data-points-adjust]").forEach(b=>b.addEventListener("click",async()=>{const t=editableSheet(),amount=Number(prompt("Quantos pontos?","1"));if(!Number.isInteger(amount)||amount<=0)return;const sign=Number(b.dataset.sign),category=b.dataset.pointsAdjust;const field={attributes:"attributeBudget",destiny:"destinyBonus",skills:"skillBudget"}[category];if(sign>0){t[field]=n(t[field])+amount;if(category==="attributes")t.attributeLocked=false;}else{let minimum=0;if(category==="attributes")minimum=Object.values(t.attrs).reduce((a,v)=>a+n(v),0)-20;else if(category==="skills")minimum=t.skills.filter(x=>x.status==="approved").reduce((a,x)=>a+n(x.level),0);else minimum=-(10+t.traits.filter(x=>x.status==="approved").reduce((a,x)=>a+(x.kind==="negative"?n(x.cost):-n(x.cost)),0));if(n(t[field])-amount<minimum){alert("Não é possível remover pontos que já foram distribuídos ou utilizados.");return;}t[field]=n(t[field])-amount;}await persist();render();}));
   $("#advance-first-realm")?.addEventListener("click",async()=>{
     if(readonly)return;
-    const t=editableSheet();if(!t||(!isGM()&&!currentRecord()))return;
+    const rec=isGM()?activeRecord():currentRecord(),t=rec?.sheet;if(!rec||!t)return;
     t.xp ||= {earned:0,spent:0};t.resources ||= {};t.cultivation ||= freshSheet().cultivation;t.skills ||= [];
     const realm=String(t.cultivation?.realm||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLocaleLowerCase("pt-BR");
     if(!realm.includes("reino embrionario")){alert("O avanço automático está disponível apenas no Reino Embrionário.");return;}
@@ -342,7 +342,7 @@ function bind(){
     const xpCost=xpAvailable>=next.xp?next.xp:0;
     const used=t.skills.filter(x=>x.status==="approved").reduce((sum,x)=>sum+n(x.level),0);
     const message=`Avançar para o ${current+1}º Chakra — ${next.name}?\n\n${xpCost?`Custo: ${xpCost} XP`:"Avanço do mestre sem custo de XP"}\nGanho: +1 Ponto de Proficiência e +${next.qi} Qi máximo${current===4?"; +1 Físico, +1 Mente e +1 Destreza":""}.${Math.max(0,n(t.skillBudget)-used)>0?"\nPontos de proficiência não distribuídos serão perdidos.":""}`;
-    if(!confirm(message))return;
+    if(isGM()&&!confirm(message))return;
     t.xp.spent=n(t.xp.spent)+xpCost;
     t.skillBudget=used+1;
     t.resources.qiMax=n(t.resources.qiMax)+next.qi;
@@ -354,7 +354,7 @@ function bind(){
       for(const key of ["fisico","mente","destreza"]){t.attrs[key]=n(t.attrs[key])+1;if(t.attributeLocked)t.attributeFloor[key]=n(t.attributeFloor[key])+1;}
       t.cultivation.spiritualSense="Alcance de 1 metro de raio";
     }
-    await persist();render();
+    rec.sheet=t;rec.updatedAt=Date.now();rec.ownerName=t.name||rec.ownerName||"Jogador";if(!isGM())sheet=t;syncCatalogFromSheet(t);markDirty();render();
   });
   $("#proficiency-add")?.addEventListener("click",async()=>{if(isGM())return;const t=editableSheet(),select=$("#proficiency-choice"),item=(masterData().catalog.skills||[])[Number(select?.value)];if(!t||!item)return;const used=t.skills.filter(x=>x.status==="approved").reduce((sum,x)=>sum+n(x.level),0);if(n(t.skillBudget)-used<1){alert("Você precisa ter pelo menos 1 ponto disponível.");return;}if(t.skills.some(x=>catalogName(x.name)===catalogName(item.name))){alert("Essa arte ou proficiência já está na ficha.");return;}t.skills.push({name:item.name,level:1,notes:item.notes||"",status:"approved"});await persist();render();});
   $$ ("[data-proficiency-advance]").forEach(b=>b.addEventListener("click",async()=>{if(isGM())return;const t=editableSheet(),skill=t?.skills[Number(b.dataset.proficiencyAdvance)];if(!skill||skill.status!=="approved")return;const used=t.skills.filter(x=>x.status==="approved").reduce((sum,x)=>sum+n(x.level),0);if(n(skill.level)>=5){alert("Essa proficiência já chegou ao nível máximo (5).");return;}if(n(t.skillBudget)-used<1){alert("Você não tem pontos disponíveis para avançar.");return;}skill.level=n(skill.level)+1;await persist();render();}));
