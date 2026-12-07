@@ -13,15 +13,11 @@ function doGet(e) {
   try {
     if (params.action !== "load") throw new Error("Ação inválida.");
     const roomCode = validRoomCode_(params.room);
-    const lock = LockService.getScriptLock();
-    lock.waitLock(10000);
-    let data;
-    try {
-      const sheet = getSheet_();
-      data = loadRoomData_(sheet, roomCode);
-    } finally {
-      lock.releaseLock();
-    }
+    // Leituras são somente consultas e não precisam disputar o bloqueio global
+    // usado pelas gravações. Isso evita que o polling de todos os jogadores
+    // bloqueie uma gravação ou outra leitura.
+    const sheet = getSheet_();
+    const data = loadRoomData_(sheet, roomCode);
     return jsonp_(callback, { ok: true, version: 2, data: data });
   } catch (error) {
     return jsonp_(callback, { ok: false, error: String(error.message || error) });
@@ -37,9 +33,9 @@ function doPost(e) {
     const roomCode = validRoomCode_(params.room);
     if (params.action === "clear") {
       const lock = LockService.getScriptLock();
-      lock.waitLock(10000);
+      lock.waitLock(30000);
       try {
-        const sheet = getSheet_();
+        const sheet = getSheet_(true);
         deleteRoomRows_(sheet, roomCode);
       } finally {
         lock.releaseLock();
@@ -54,9 +50,9 @@ function doPost(e) {
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("Os dados da sala são inválidos.");
 
     const lock = LockService.getScriptLock();
-    lock.waitLock(10000);
+    lock.waitLock(30000);
     try {
-      const sheet = getSheet_();
+      const sheet = getSheet_(true);
       saveChangedRecords_(sheet, roomCode, parsed);
     } finally {
       lock.releaseLock();
@@ -89,21 +85,35 @@ function validRoomCode_(value) {
   return code;
 }
 
-function getSheet_() {
+function getSheet_(lockAlreadyHeld) {
   if (SPREADSHEET_ID === "COLE_AQUI_O_ID_DA_PLANILHA") {
     throw new Error("Configure SPREADSHEET_ID no Apps Script.");
   }
   const spreadsheet = SpreadsheetApp.openById(SPREADSHEET_ID);
   let sheet = spreadsheet.getSheetByName(TAB_NAME);
-  if (!sheet) sheet = spreadsheet.insertSheet(TAB_NAME);
   const headers = ["Código da sala", "ID da ficha", "Dados JSON", "Atualizado em"];
-  if (sheet.getLastRow() === 0) sheet.appendRow(headers);
-  else {
+  if (sheet && sheet.getLastRow() > 0) {
     const current = sheet.getRange(1, 1, 1, Math.max(3, sheet.getLastColumn())).getDisplayValues()[0];
-    if (current[1] === "Dados JSON") migrateLegacyRows_(sheet, headers);
-    else if (current[1] !== "ID da ficha") throw new Error("Cabeçalho inesperado na aba Fichas. Preserve uma cópia antes de alterar as colunas.");
+    if (current[1] === "ID da ficha") return sheet;
   }
-  return sheet;
+
+  // Só bloqueia quando for preciso criar a aba/cabeçalho ou migrar o formato
+  // antigo. Nas leituras normais, o bloqueio global fica livre para gravações.
+  const lock = LockService.getScriptLock();
+  if (!lockAlreadyHeld) lock.waitLock(30000);
+  try {
+    sheet = spreadsheet.getSheetByName(TAB_NAME);
+    if (!sheet) sheet = spreadsheet.insertSheet(TAB_NAME);
+    if (sheet.getLastRow() === 0) sheet.appendRow(headers);
+    else {
+      const current = sheet.getRange(1, 1, 1, Math.max(3, sheet.getLastColumn())).getDisplayValues()[0];
+      if (current[1] === "Dados JSON") migrateLegacyRows_(sheet, headers);
+      else if (current[1] !== "ID da ficha") throw new Error("Cabeçalho inesperado na aba Fichas. Preserve uma cópia antes de alterar as colunas.");
+    }
+    return sheet;
+  } finally {
+    if (!lockAlreadyHeld) lock.releaseLock();
+  }
 }
 
 function migrateLegacyRows_(sheet, headers) {
