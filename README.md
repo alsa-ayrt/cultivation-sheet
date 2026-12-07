@@ -15,7 +15,7 @@ Extensão inicial de fichas para o RPG Mundo de Cultivo.
 Por padrão, as fichas ficam nos metadados da sala e são sincronizadas com os participantes conectados. Se conectar o Google Sheets, as fichas ficam na planilha e a extensão usa um código de sala público para sincronizar sem login dos jogadores. Nos dois modos, a interface esconde as fichas dos outros jogadores, mas isso **não é isolamento de segurança**: usuários com acesso técnico à sala ou ao código poderão ler ou alterar os dados. Não use esta versão para informações que precisem de confidencialidade real.
 
 ## Regras não automatizadas
-A planilha de origem contém campos que não especificam fórmulas completas para progressão, custos de proficiência ou efeitos derivados. Por isso, esses valores permanecem editáveis/consultivos nesta versão; não inventei regras. A ficha também mantém PV máximo editável, pois a regra de bônus por atributos/características precisa ser confirmada e conciliada com a planilha.
+O avanço do Reino Embrionário até o sexto chakra aplica os custos de XP e os ganhos numéricos descritos no livro de regras. Os demais reinos e efeitos derivados continuam editáveis/consultivos quando não há fórmula definida na planilha ou no livro. A ficha também mantém PV máximo editável, pois a regra de bônus por atributos/características precisa ser confirmada e conciliada com a planilha.
 
 ## Como executar localmente
 Requer Node.js 20+.
