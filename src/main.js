@@ -43,9 +43,13 @@ const isGM = ()=>role==="GM";
 const playerLabel = p => p?.name || p?.id || "Jogador";
 
 function freshSheet(){ return defaultSheet(); }
+function isFirstRealmName(value){return String(value||"").trim().normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLocaleLowerCase("pt-BR").includes("reino embrion");}
 function firstRealmStageIndex(value){
   const text=String(value||"").trim().normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLocaleLowerCase("pt-BR");
   if(!text)return 0;
+  const namedStage=FIRST_REALM_STAGES.findIndex(stage=>text.includes(stage.name.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLocaleLowerCase("pt-BR")));
+  if(namedStage>=0)return namedStage+1;
+  if(/^(?:0|zero|inicio|inicial|embrionario)$/.test(text))return 0;
   const numeric=text.match(/\bc([1-6])\b|\b([1-6])\s*(?:º|°|o)?\s*(?:chakra|estagio)\b|\b(?:chakra|estagio)\s*([1-6])\b|^([1-6])\s*(?:º|°|o)?$/);
   if(numeric)return Number(numeric[1]||numeric[2]||numeric[3]||numeric[4]);
   const ordinals={primeiro:1,primeira:1,segundo:2,segunda:2,terceiro:3,terceira:3,quarto:4,quarta:4,quinto:5,quinta:5,sexto:6,sexta:6};
@@ -240,8 +244,7 @@ function renderSheet(s,readonly){
   const attributes=`<div class="attr-grid">${attrCard("fisico","Físico",s.attrs.fisico,attributeLocked,attrMin("fisico"))}${attrCard("mente","Mente",s.attrs.mente,attributeLocked,attrMin("mente"))}${attrCard("destreza","Destreza",s.attrs.destreza,attributeLocked,attrMin("destreza"))}${attrCard("vontade","Força de Vontade",s.attrs.vontade,attributeLocked,attrMin("vontade"))}</div><div class="summary-line"><span>Pontos de atributos disponíveis</span><strong>${Math.max(0,attrAvailable)}</strong>${isGM()&&!readonly?`<button class="secondary" data-points-adjust="attributes" data-sign="1">+ Adicionar</button><button class="secondary" data-points-adjust="attributes" data-sign="-1">− Remover</button>`:!readonly?`<button class="secondary" id="lock-attributes" ${s.attributeLocked||attrAvailable>0?"disabled":""}>Fixar atributos</button>`:""}</div><p class="hint">Na primeira distribuição, você pode reduzir atributos até 3 para redistribuir pontos. Depois de fixar, não poderá baixar nenhum atributo abaixo do valor fixado.</p>`;
   const approved=traits.filter(t=>t.status==="approved"); const destinyTotal=10+n(s.destinyBonus)+approved.reduce((sum,t)=>sum+(t.kind==="negative"?n(t.cost):-n(t.cost)),0);
   const resources=`<div class="grid three">${field("PV atual","resources.pv",s.resources.pv,"number",dis)}${field("PV máximo","resources.pvMax",s.resources.pvMax,"number",dis)}${field("Qi atual","resources.qi",s.resources.qi,"number",dis)}${field("Qi máximo","resources.qiMax",s.resources.qiMax,"number",dis)}</div>`;
-  const normalizedRealm=String(s.cultivation.realm||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLocaleLowerCase("pt-BR");
-  const isFirstRealm=normalizedRealm.includes("reino embrionario");
+  const isFirstRealm=isFirstRealmName(s.cultivation.realm);
   const currentFirstStage=isFirstRealm?firstRealmStageIndex(s.cultivation.stage):null;
   const nextStageRules=currentFirstStage!==null&&currentFirstStage<FIRST_REALM_STAGES.length?FIRST_REALM_STAGES[currentFirstStage]:null;
   const cultivationXpAvailable=Math.max(0,n(s.xp.earned)-n(s.xp.spent));
@@ -332,8 +335,7 @@ function bind(){
     if(readonly)return;
     const rec=isGM()?activeRecord():currentRecord(),t=rec?.sheet;if(!rec||!t)return;
     t.xp ||= {earned:0,spent:0};t.resources ||= {};t.cultivation ||= freshSheet().cultivation;t.skills ||= [];
-    const realm=String(t.cultivation?.realm||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLocaleLowerCase("pt-BR");
-    if(!realm.includes("reino embrionario")){alert("O avanço automático está disponível apenas no Reino Embrionário.");return;}
+    if(!isFirstRealmName(t.cultivation?.realm)){alert("O avanço automático está disponível apenas no Reino Embrionário.");return;}
     const current=firstRealmStageIndex(t.cultivation.stage);
     if(current===null){alert("Não foi possível reconhecer o estágio atual. Ajuste o estágio para um chakra numerado antes de avançar.");return;}
     if(current>=FIRST_REALM_STAGES.length){alert("O personagem já chegou ao sexto chakra, limite desta progressão.");return;}
@@ -341,8 +343,6 @@ function bind(){
     if(!isGM()&&xpAvailable<next.xp){alert(`São necessários ${next.xp} XP para avançar; há ${xpAvailable} XP disponível(is).`);return;}
     const xpCost=xpAvailable>=next.xp?next.xp:0;
     const used=t.skills.filter(x=>x.status==="approved").reduce((sum,x)=>sum+n(x.level),0);
-    const message=`Avançar para o ${current+1}º Chakra — ${next.name}?\n\n${xpCost?`Custo: ${xpCost} XP`:"Avanço do mestre sem custo de XP"}\nGanho: +1 Ponto de Proficiência e +${next.qi} Qi máximo${current===4?"; +1 Físico, +1 Mente e +1 Destreza":""}.${Math.max(0,n(t.skillBudget)-used)>0?"\nPontos de proficiência não distribuídos serão perdidos.":""}`;
-    if(isGM()&&!confirm(message))return;
     t.xp.spent=n(t.xp.spent)+xpCost;
     t.skillBudget=used+1;
     t.resources.qiMax=n(t.resources.qiMax)+next.qi;
