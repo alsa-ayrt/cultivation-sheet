@@ -2,6 +2,7 @@
 const SPREADSHEET_ID = "1SNeMaA7RgE8YfuCyXuejoNVxTbFthqvQfW0TqgD1i_w";
 const TAB_NAME = "Fichas";
 const MAX_DATA_CHARS = 45000;
+const MAX_CHANGE_CHARS = 500000;
 
 function doGet(e) {
   const params = e && e.parameter ? e.parameter : {};
@@ -12,9 +13,16 @@ function doGet(e) {
   try {
     if (params.action !== "load") throw new Error("Ação inválida.");
     const roomCode = validRoomCode_(params.room);
-    const row = findRoomRow_(roomCode);
-    const data = row ? JSON.parse(row[1] || "{}") : null;
-    return jsonp_(callback, { ok: true, data: data });
+    const lock = LockService.getScriptLock();
+    lock.waitLock(10000);
+    let data;
+    try {
+      const sheet = getSheet_();
+      data = loadRoomData_(sheet, roomCode);
+    } finally {
+      lock.releaseLock();
+    }
+    return jsonp_(callback, { ok: true, version: 2, data: data });
   } catch (error) {
     return jsonp_(callback, { ok: false, error: String(error.message || error) });
   }
@@ -32,8 +40,7 @@ function doPost(e) {
       lock.waitLock(10000);
       try {
         const sheet = getSheet_();
-        const rowNumber = findRoomRowNumber_(sheet, roomCode);
-        if (rowNumber) sheet.deleteRow(rowNumber);
+        deleteRoomRows_(sheet, roomCode);
       } finally {
         lock.releaseLock();
       }
@@ -42,7 +49,7 @@ function doPost(e) {
     }
     if (params.action !== "save") throw new Error("Ação inválida.");
     const raw = String(params.data || "");
-    if (raw.length > MAX_DATA_CHARS) throw new Error("A ficha excedeu o limite de 45 mil caracteres por sala.");
+    if (raw.length > MAX_CHANGE_CHARS) throw new Error("As alterações desta gravação excederam o limite de 500 mil caracteres.");
     const parsed = JSON.parse(raw || "{}");
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("Os dados da sala são inválidos.");
 
@@ -50,10 +57,7 @@ function doPost(e) {
     lock.waitLock(10000);
     try {
       const sheet = getSheet_();
-      const rowNumber = findRoomRowNumber_(sheet, roomCode);
-      const values = [[roomCode, JSON.stringify(parsed), new Date().toISOString()]];
-      if (rowNumber) sheet.getRange(rowNumber, 1, 1, 3).setValues(values);
-      else sheet.appendRow(values[0]);
+      saveChangedRecords_(sheet, roomCode, parsed);
     } finally {
       lock.releaseLock();
     }
@@ -92,20 +96,92 @@ function getSheet_() {
   const spreadsheet = SpreadsheetApp.openById(SPREADSHEET_ID);
   let sheet = spreadsheet.getSheetByName(TAB_NAME);
   if (!sheet) sheet = spreadsheet.insertSheet(TAB_NAME);
-  if (sheet.getLastRow() === 0) sheet.appendRow(["Código da sala", "Dados JSON", "Atualizado em"]);
+  const headers = ["Código da sala", "ID da ficha", "Dados JSON", "Atualizado em"];
+  if (sheet.getLastRow() === 0) sheet.appendRow(headers);
+  else {
+    const current = sheet.getRange(1, 1, 1, Math.max(3, sheet.getLastColumn())).getDisplayValues()[0];
+    if (current[1] === "Dados JSON") migrateLegacyRows_(sheet, headers);
+    else if (current[1] !== "ID da ficha") throw new Error("Cabeçalho inesperado na aba Fichas. Preserve uma cópia antes de alterar as colunas.");
+  }
   return sheet;
 }
 
-function findRoomRow_(roomCode) {
-  const sheet = getSheet_();
-  const rowNumber = findRoomRowNumber_(sheet, roomCode);
-  return rowNumber ? sheet.getRange(rowNumber, 1, 1, 3).getValues()[0] : null;
+function migrateLegacyRows_(sheet, headers) {
+  const lastRow = sheet.getLastRow();
+  const legacyRows = lastRow > 1 ? sheet.getRange(2, 1, lastRow - 1, 3).getValues() : [];
+  const migrated = [];
+  legacyRows.forEach(row => {
+    const roomCode = String(row[0] || "");
+    if (!roomCode) return;
+    const data = JSON.parse(String(row[1] || "{}"));
+    const records = splitRoomData_(data);
+    Object.keys(records).forEach(id => migrated.push([roomCode, id, JSON.stringify(records[id]), row[2] || new Date().toISOString()]));
+  });
+  sheet.clearContents();
+  sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+  if (migrated.length) sheet.getRange(2, 1, migrated.length, headers.length).setValues(migrated);
 }
 
-function findRoomRowNumber_(sheet, roomCode) {
+function splitRoomData_(data) {
+  const records = Object.assign({}, data || {});
+  const master = records.__master_data__;
+  if (master && typeof master === "object") {
+    const independent = Array.isArray(master.independent) ? master.independent : [];
+    delete master.independent;
+    records.__master_data__ = master;
+    independent.forEach(record => { if (record && record.id) records["independent:" + record.id] = record; });
+  }
+  return records;
+}
+
+function joinRoomData_(records) {
+  const data = {};
+  Object.keys(records || {}).forEach(id => { if (id.indexOf("independent:") !== 0) data[id] = records[id]; });
+  const master = data.__master_data__ && typeof data.__master_data__ === "object" ? data.__master_data__ : { catalog: {}, recipeTypes: ["Forja", "Alquimia", "Talismãs", "Formações"] };
+  master.independent = Object.keys(records || {}).filter(id => id.indexOf("independent:") === 0).map(id => records[id]);
+  data.__master_data__ = master;
+  return data;
+}
+
+function loadRoomData_(sheet, roomCode) {
+  const lastRow = sheet.getLastRow();
+  const records = {};
+  if (lastRow > 1) {
+    const rows = sheet.getRange(2, 1, lastRow - 1, 4).getValues();
+    rows.forEach(row => {
+      if (String(row[0]) !== roomCode || !row[1]) return;
+      records[String(row[1])] = JSON.parse(String(row[2] || "{}"));
+    });
+  }
+  return Object.keys(records).length ? joinRoomData_(records) : null;
+}
+
+function saveChangedRecords_(sheet, roomCode, changes) {
+  Object.keys(changes).forEach(id => {
+    const rowNumber = findRecordRowNumber_(sheet, roomCode, id);
+    if (changes[id] === null) {
+      if (rowNumber) sheet.deleteRow(rowNumber);
+      return;
+    }
+    const raw = JSON.stringify(changes[id]);
+    if (raw.length > MAX_DATA_CHARS) throw new Error("Uma ficha ou o catálogo excedeu o limite de 45 mil caracteres por linha.");
+    const values = [[roomCode, id, raw, new Date().toISOString()]];
+    if (rowNumber) sheet.getRange(rowNumber, 1, 1, 4).setValues(values);
+    else sheet.appendRow(values[0]);
+  });
+}
+
+function findRecordRowNumber_(sheet, roomCode, recordId) {
   const lastRow = sheet.getLastRow();
   if (lastRow < 2) return 0;
-  const codes = sheet.getRange(2, 1, lastRow - 1, 1).getDisplayValues();
-  const index = codes.findIndex(row => row[0] === roomCode);
+  const keys = sheet.getRange(2, 1, lastRow - 1, 2).getDisplayValues();
+  const index = keys.findIndex(row => row[0] === roomCode && row[1] === recordId);
   return index < 0 ? 0 : index + 2;
+}
+
+function deleteRoomRows_(sheet, roomCode) {
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 2) return;
+  const codes = sheet.getRange(2, 1, lastRow - 1, 1).getDisplayValues();
+  for (let i = codes.length - 1; i >= 0; i--) if (codes[i][0] === roomCode) sheet.deleteRow(i + 2);
 }
