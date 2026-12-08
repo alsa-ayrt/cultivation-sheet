@@ -45,7 +45,7 @@ const defaultSheet = () => ({
   xp:{earned:0,spent:0,adjustment:0,checks:XP_TASKS.map(()=>false), history:[]},
   notes:""
 });
-let currentUser, currentName="", role, roomData={}, lastSyncedRoomData={}, dirtyBase=null, hasUnsavedChanges=false, sheetsConfig=null, sheetsVersionSupported=true, sheetsPoll=null, sheetsPollBusy=false, sheetsStatus="", selectedId=null, selectedIndependentId=null, sheet=null, isReady=false, partyPlayers=[], gmTab="characters", masterCatalogType="destiny", roomWriteQueue=Promise.resolve();
+let currentUser, currentName="", role, roomData={}, lastSyncedRoomData={}, dirtyBase=null, hasUnsavedChanges=false, sheetsConfig=null, sheetsVersionSupported=true, sheetsPoll=null, sheetsPollBusy=false, sheetsStatus="", selectedId=null, selectedIndependentId=null, sheet=null, isReady=false, partyPlayers=[], gmTab="characters", masterCatalogType="destiny", roomWriteQueue=Promise.resolve(), sidePanelOpen=null, sidePopoverExpanded=false, actionWidthQueue=Promise.resolve();
 
 const $ = (s,root=document)=>root.querySelector(s);
 const esc = (v="")=>String(v).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -207,7 +207,7 @@ function renderEquipmentPanel(s,readonly){
   const rules=normalizeEquipmentRules(s.equipmentRules),types=allInventoryTypes().filter(type=>isGM()||rules[type].enabled||(s.inventory||[]).some(item=>sameItemType(item.type,type)&&item.equipped));
   const categories=types.map(type=>{const rule=rules[type],equipped=(s.inventory||[]).map((item,index)=>({item,index})).filter(x=>sameItemType(x.item.type,type)&&x.item.equipped),available=(s.inventory||[]).map((item,index)=>({item,index})).filter(x=>sameItemType(x.item.type,type)&&!x.item.equipped&&n(x.item.quantity)>0);return `<section class="equipment-type"><div class="equipment-type-head"><b>${esc(type)}</b><small>${equipped.length} / ${rule.limit} equipado(s)</small></div>${equipped.map(({item,index})=>`<div class="equipment-item"><span><b>${esc(item.name||"Item sem nome")}</b>${itemCombatText(item)?`<small>${esc(itemCombatText(item))}</small>`:""}</span><button class="secondary" data-unequip-item="${index}">Remover</button></div>`).join("")||'<small class="muted">Nenhum item equipado.</small>'}${rule.enabled&&equipped.length<rule.limit?available.map(({item,index})=>`<div class="equipment-item"><span>${esc(item.name||"Item sem nome")}</span><button class="secondary" data-equip-item="${index}">Equipar</button></div>`).join(""):""}</section>`;}).join("");
   const rulesEditor=isGM()?`<details class="equipment-settings" open><summary>Configurar vagas (mestre)</summary><p class="hint">Ative os tipos permitidos e ajuste o limite de itens equipados para esta ficha.</p>${allInventoryTypes().map(type=>`<div class="equipment-rule"><label><input type="checkbox" data-equipment-enabled="${esc(type)}" ${rules[type].enabled?"checked":""}><span>${esc(type)}</span></label><input type="number" min="0" data-equipment-limit="${esc(type)}" value="${rules[type].limit}" aria-label="Limite de ${esc(type)}"></div>`).join("")}</details>`:"";
-  return `<button class="equipment-tab-button sheet-side-tab" id="open-equipment" aria-label="Equipamentos" title="Equipamentos"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 20 6v5.5c0 4.7-3.2 7.8-8 9.5-4.8-1.7-8-4.8-8-9.5V6l8-3Z"/><path d="m9 12 2 2 4-4"/></svg></button><aside class="sheet-side-panel equipment-window" id="equipment-panel" hidden><div class="equipment-drawer-head"><div><div class="eyebrow">PERSONAGEM</div><h2>Equipamentos</h2></div><button class="icon-btn" id="close-equipment" aria-label="Fechar">×</button></div><div class="equipment-window-content">${categories||'<p class="muted">Nenhum tipo de item pode ser equipado nesta ficha.</p>'}${rulesEditor}</div></aside>`;
+  return `<button class="equipment-tab-button sheet-side-tab" id="open-equipment" aria-label="Equipamentos" title="Equipamentos"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 14a7 7 0 0 1 14 0v4h-4l-1.5-2h-3L9 18H5v-4Z"/><path d="M8 13h8M12 9v5M12 3c-1.5 1-2.5 2.2-3 3.5M12 3c2 .7 3.4 2.2 4 4"/></svg></button><aside class="sheet-side-panel equipment-window" id="equipment-panel" hidden><div class="equipment-drawer-head"><div><div class="eyebrow">PERSONAGEM</div><h2>Equipamentos</h2></div><button class="icon-btn" id="close-equipment" aria-label="Fechar">×</button></div><div class="equipment-window-content">${categories||'<p class="muted">Nenhum tipo de item pode ser equipado nesta ficha.</p>'}${rulesEditor}</div></aside>`;
 }
 function safeFileName(value){return String(value||"ficha").normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^a-zA-Z0-9_-]+/g,"-").replace(/^-|-$/g,"").toLowerCase()||"ficha";}
 function downloadJSON(data,name){const blob=new Blob([JSON.stringify(data,null,2)],{type:"application/json"}),url=URL.createObjectURL(blob),link=document.createElement("a");link.href=url;link.download=name;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
@@ -232,8 +232,8 @@ function render(){
   const main=$("#main");
   if(!isReady){main.innerHTML='<section class="panel">Aguardando o Owlbear Rodeo…</section>';return;}
   if(isGM()){
-    if(gmTab==="master"){main.innerHTML=gmNavigation()+renderMasterTab()+renderTransferTools()+saveChangesBar();bind();return;}
-    if(gmTab==="independent"){main.innerHTML=gmNavigation()+renderIndependentTab()+renderTransferTools()+saveChangesBar();bind();return;}
+    if(gmTab==="master"){main.innerHTML=gmNavigation()+renderMasterTab()+renderTransferTools()+saveChangesBar();bind();closeSidePanel();return;}
+    if(gmTab==="independent"){main.innerHTML=gmNavigation()+renderIndependentTab()+renderTransferTools()+saveChangesBar();bind();closeSidePanel();return;}
     const people=Object.entries(roomData).filter(([id,r])=>id!==MASTER_DATA_KEY&&r?.sheet&&r?.ownerId);
     const absent=partyPlayers.filter(p=>!roomData[p.id]);
     const selector=`<section class="panel"><div class="section-head"><h2>Painel do Mestre</h2><small>${people.length} ficha(s) registrada(s)</small></div>
@@ -246,6 +246,7 @@ function render(){
     else {if(!rec.ownerName)rec.ownerName=currentUser;sheet=rec.sheet||freshSheet();main.innerHTML=renderSheet(sheet,false)+saveChangesBar();}
   }
   bind();
+  if(sidePanelOpen&&$(".sheet-layout"))openSidePanel(sidePanelOpen);else if(sidePanelOpen||sidePopoverExpanded)closeSidePanel();
 }
 function renderSheet(s,readonly){
   s.attrs ||= {fisico:5,mente:5,destreza:5,vontade:5}; s.resources ||= {pv:10,pvMax:10,qi:0,qiMax:0,destiny:10}; s.xp ||= {earned:0,spent:0,adjustment:0,checks:XP_TASKS.map(()=>false),history:[]}; s.xp.checks ||= XP_TASKS.map(()=>false);s.xp.spent ??=0;
@@ -311,7 +312,7 @@ function renderSheet(s,readonly){
     collectionSection(s,"recipes","Receitas",[["kind","Tipo","select"],["name","Nome"],["ingredients","Ingredientes","textarea"],["degree","Grau"],["description","Descrição","textarea"]],readonly,{kind:s.recipeTypes[0]||"Forja",name:"",ingredients:"",degree:"",description:""})
   ].join("");
   const inventoryRows=s.inventory.map((item,i)=>{const effect=itemEffectText(item),combat=itemCombatText(item),gm=isGM()&&!readonly,description=item.description?`<details class="compact-details"><summary>Ver descrição</summary><div>${esc(item.description)}</div></details>`:"";return gm?`<div class="inventory-row sheet-item"><span class="item-main"><b>${esc(item.name||"Item sem nome")}</b><small>${esc(item.type||"Outros")} · Quantidade: ${n(item.quantity)}${item.realm?` · ${esc(item.realm)}`:""}${item.equipped?" · Equipado":""}</small>${effect?`<small class="item-effect">${esc(effect)}</small>`:""}${combat?`<small class="item-combat">${esc(combat)}</small>`:""}${description}</span>${rowMenu('<button type="button" data-row-edit>Editar</button>',`<button type="button" data-inventory-remove="${i}">Excluir</button>`)}${item.effectTrigger==="consume"&&n(item.quantity)>0?`<button class="secondary inventory-action" data-inventory-consume="${i}">Consumir</button>`:""}<div class="row-editor"><label class="field"><span>Nome</span><input data-inventory="${i}" data-key="name" value="${esc(item.name||"")}"></label><label class="field"><span>Tipo</span><select data-inventory="${i}" data-key="type">${allInventoryTypes().map(type=>`<option value="${esc(type)}" ${sameItemType(item.type,type)?"selected":""}>${esc(type)}</option>`).join("")}</select></label><label class="field"><span>Quantidade</span><input data-inventory="${i}" data-key="quantity" type="number" min="0" value="${n(item.quantity)}"></label><label class="field"><span>Reino</span><input data-inventory="${i}" data-key="realm" value="${esc(item.realm||"")}"></label><label class="field"><span>Descrição</span><textarea data-inventory="${i}" data-key="description" rows="2">${esc(item.description||"")}</textarea></label><label class="field"><span>Ativar efeito</span><select data-inventory="${i}" data-key="effectTrigger">${ITEM_EFFECT_TRIGGERS.map(([key,label])=>`<option value="${key}" ${item.effectTrigger===key?"selected":""}>${label}</option>`).join("")}</select></label><label class="field"><span>Status afetado</span><select data-inventory="${i}" data-key="effectStat">${ITEM_EFFECT_STATS.map(([key,label])=>`<option value="${key}" ${item.effectStat===key?"selected":""}>${label}</option>`).join("")}</select></label><label class="field"><span>Alteração</span><input data-inventory="${i}" data-key="effectAmount" type="number" value="${n(item.effectAmount)}"></label><label class="field checkbox-field"><input data-inventory="${i}" data-key="damageVisible" type="checkbox" ${item.damageVisible?"checked":""}><span>Mostrar dados de dano</span></label><label class="field"><span>Dados de dano (ex.: 2d6 + 1d4)</span><input data-inventory="${i}" data-key="damageDice" value="${esc(formatDamageDice(item.damageDice))}" placeholder="2d6 + 1d4"></label><label class="field checkbox-field"><input data-inventory="${i}" data-key="armorClassVisible" type="checkbox" ${item.armorClassVisible?"checked":""}><span>Mostrar classe de armadura</span></label><label class="field"><span>Classe de armadura</span><input data-inventory="${i}" data-key="armorClass" type="number" min="0" value="${n(item.armorClass)}"></label></div></div>`:`<div class="inventory-player-row"><span class="inventory-player-info"><b>${esc(item.name||"Item sem nome")}</b><small>${esc(item.type||"Outros")} · ${item.realm?`${esc(item.realm)} · `:""}${item.equipped?"Equipado":"Não equipado"}</small>${effect?`<small class="item-effect">${esc(effect)}</small>`:""}${combat?`<small class="item-combat">${esc(combat)}</small>`:""}${description}</span><label class="field inventory-quantity"><span>Quantidade</span><input data-inventory="${i}" data-key="quantity" type="number" min="0" value="${n(item.quantity)}"></label>${item.effectTrigger==="consume"&&n(item.quantity)>0?`<button class="secondary inventory-action" data-inventory-consume="${i}">Consumir</button>`:""}<button class="icon-btn" data-inventory-remove="${i}" title="Descartar item">×</button></div>`;}).join("");
-  const inventoryUI=readonly?"":`<button class="inventory-tab-button sheet-side-tab" id="open-inventory" aria-label="Inventário (${s.inventory.length} itens)" title="Inventário (${s.inventory.length})"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 8h14l1 12H4L5 8Z"/><path d="M9 8a3 3 0 0 1 6 0M8 12v.01M16 12v.01"/></svg></button><aside class="sheet-side-panel inventory-window" id="inventory-panel" hidden><div class="equipment-drawer-head"><div><div class="eyebrow">PERSONAGEM</div><h2>Inventário</h2></div><button class="icon-btn" id="close-inventory" aria-label="Fechar">×</button></div><div class="inventory-window-content">${inventoryRows||'<p class="muted">Inventário vazio.</p>'}${isGM()&&!readonly?'<button class="secondary" id="inventory-add">+ Criar item</button>':""}${addExistingControl("inventory",s,"inventory")}</div></aside>`;
+  const inventoryUI=readonly?"":`<button class="inventory-tab-button sheet-side-tab" id="open-inventory" aria-label="Inventário (${s.inventory.length} itens)" title="Inventário (${s.inventory.length})"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 8V6a5 5 0 0 1 10 0v2M6 8h12a2 2 0 0 1 2 2v10H4V10a2 2 0 0 1 2-2Z"/><path d="M8 8V7a4 4 0 0 1 8 0v1M7 12h10v5H7zM4 12H2v5h2M20 12h2v5h-2"/></svg></button><aside class="sheet-side-panel inventory-window" id="inventory-panel" hidden><div class="equipment-drawer-head"><div><div class="eyebrow">PERSONAGEM</div><h2>Inventário</h2></div><button class="icon-btn" id="close-inventory" aria-label="Fechar">×</button></div><div class="inventory-window-content">${inventoryRows||'<p class="muted">Inventário vazio.</p>'}${isGM()&&!readonly?'<button class="secondary" id="inventory-add">+ Criar item</button>':""}${addExistingControl("inventory",s,"inventory")}</div></aside>`;
   const equipmentUI=renderEquipmentPanel(s,readonly);
   const notes=`<label class="field"><span>Anotações</span><textarea data-path="notes" rows="4" ${dis}>${esc(s.notes||"")}</textarea></label>`;
   return `<div class="sheet-layout"><div class="sheet-main"><div class="sheet-title"><div><div class="eyebrow">${isGM()?"MODO MESTRE":"SUA PERSONAGEM"}</div><h2>${esc(s.name||"Nova personagem")}</h2></div>${readonly?'<span class="read-only">Somente leitura</span>':'<button class="primary" id="new-sheet">Reiniciar ficha</button>'}</div>
@@ -362,23 +363,24 @@ function advanceFirstRealm(){
 }
 function openSidePanel(which){
   const workspace=$(".sheet-layout");
-  if(!workspace)return;
+  if(!workspace){closeSidePanel();return;}
+  sidePanelOpen=which;
   workspace.classList.add("panel-open");
   document.documentElement.classList.add("side-popover-open");
   document.body.classList.add("side-popover-open");
   $("#equipment-panel").hidden=which!=="equipment";
   $("#inventory-panel").hidden=which!=="inventory";
-  OBR.action.setWidth(1000).catch(error=>console.warn("Não foi possível expandir o popover do Owlbear",error));
+  if(!sidePopoverExpanded){sidePopoverExpanded=true;actionWidthQueue=actionWidthQueue.catch(()=>{}).then(()=>OBR.action.setWidth(1000));actionWidthQueue.catch(error=>console.warn("Não foi possível expandir o popover do Owlbear",error));}
 }
 function closeSidePanel(){
   const workspace=$(".sheet-layout");
-  if(!workspace)return;
-  workspace.classList.remove("panel-open");
+  sidePanelOpen=null;
+  workspace?.classList.remove("panel-open");
   document.documentElement.classList.remove("side-popover-open");
   document.body.classList.remove("side-popover-open");
-  $("#equipment-panel").hidden=true;
-  $("#inventory-panel").hidden=true;
-  OBR.action.setWidth(580).catch(error=>console.warn("Não foi possível restaurar o popover do Owlbear",error));
+  if($("#equipment-panel"))$("#equipment-panel").hidden=true;
+  if($("#inventory-panel"))$("#inventory-panel").hidden=true;
+  if(sidePopoverExpanded){sidePopoverExpanded=false;actionWidthQueue=actionWidthQueue.catch(()=>{}).then(()=>OBR.action.setWidth(580));actionWidthQueue.catch(error=>console.warn("Não foi possível restaurar o popover do Owlbear",error));}
 }
 function bind(){
   const main=$("#main");if(main)main.onclick=event=>{if(event.target.closest("#advance-first-realm")){event.preventDefault();advanceFirstRealm();}};
