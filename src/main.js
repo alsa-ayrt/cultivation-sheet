@@ -455,6 +455,7 @@ function $$(s){return [...document.querySelectorAll(s)];}
 
 async function start(){
   await OBR.onReady(async()=>{
+    try {
     currentUser=OBR.player.id;
     currentName=await OBR.player.getName();
     role=await OBR.player.getRole();
@@ -483,6 +484,12 @@ async function start(){
       partyPlayers=players;
       if(isGM()&&!hasUnsavedChanges){await loadRoomData();render();}
     });
+    } catch(err) {
+      console.error("Falha ao iniciar a ficha do Mundo de Cultivo", err);
+      const main=$("#main");
+      if(main)main.innerHTML=`<section class="panel error"><h2>Falha ao carregar a ficha</h2><p>${esc(err?.message||err)}</p><button class="secondary" id="retry-start">Tentar novamente</button></section>`;
+      $("#retry-start")?.addEventListener("click",()=>location.reload());
+    }
   });
 }
 start().catch(err=>{
