@@ -167,18 +167,39 @@ function loadRoomData_(sheet, roomCode) {
 }
 
 function saveChangedRecords_(sheet, roomCode, changes) {
+  // Read the row index once per save. Looking up each ficha with a separate
+  // getRange call kept the script lock occupied for a long time when several
+  // players saved together.
+  const lastRow = sheet.getLastRow();
+  const rows = lastRow > 1 ? sheet.getRange(2, 1, lastRow - 1, 2).getDisplayValues() : [];
+  const rowById = new Map();
+  rows.forEach((row, index) => {
+    if (row[0] === roomCode && row[1]) rowById.set(row[1], index + 2);
+  });
+  const deletions = [];
+  const appends = [];
   Object.keys(changes).forEach(id => {
-    const rowNumber = findRecordRowNumber_(sheet, roomCode, id);
+    const rowNumber = rowById.get(id) || 0;
     if (changes[id] === null) {
-      if (rowNumber) sheet.deleteRow(rowNumber);
+      if (rowNumber) deletions.push(rowNumber);
       return;
     }
     const raw = JSON.stringify(changes[id]);
     if (raw.length > MAX_DATA_CHARS) throw new Error("Uma ficha ou o catálogo excedeu o limite de 45 mil caracteres por linha.");
     const values = [[roomCode, id, raw, new Date().toISOString()]];
     if (rowNumber) sheet.getRange(rowNumber, 1, 1, 4).setValues(values);
-    else sheet.appendRow(values[0]);
+    else appends.push(values[0]);
   });
+  // Delete bottom-up so earlier row numbers remain valid. Group contiguous
+  // rows to keep the critical section short.
+  deletions.sort((a, b) => b - a);
+  for (let i = 0; i < deletions.length;) {
+    let end = deletions[i], start = end;
+    i++;
+    while (i < deletions.length && deletions[i] === start - 1) start = deletions[i++];
+    sheet.deleteRows(start, end - start + 1);
+  }
+  if (appends.length) sheet.getRange(sheet.getLastRow() + 1, 1, appends.length, 4).setValues(appends);
 }
 
 function findRecordRowNumber_(sheet, roomCode, recordId) {
