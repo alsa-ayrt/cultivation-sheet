@@ -364,15 +364,21 @@ function openSidePanel(which){
   const workspace=$(".sheet-layout");
   if(!workspace)return;
   workspace.classList.add("panel-open");
+  document.documentElement.classList.add("side-popover-open");
+  document.body.classList.add("side-popover-open");
   $("#equipment-panel").hidden=which!=="equipment";
   $("#inventory-panel").hidden=which!=="inventory";
+  OBR.action.setWidth(1000).catch(error=>console.warn("Não foi possível expandir o popover do Owlbear",error));
 }
 function closeSidePanel(){
   const workspace=$(".sheet-layout");
   if(!workspace)return;
   workspace.classList.remove("panel-open");
+  document.documentElement.classList.remove("side-popover-open");
+  document.body.classList.remove("side-popover-open");
   $("#equipment-panel").hidden=true;
   $("#inventory-panel").hidden=true;
+  OBR.action.setWidth(520).catch(error=>console.warn("Não foi possível restaurar o popover do Owlbear",error));
 }
 function bind(){
   const main=$("#main");if(main)main.onclick=event=>{if(event.target.closest("#advance-first-realm")){event.preventDefault();advanceFirstRealm();}};
@@ -467,6 +473,7 @@ function $$(s){return [...document.querySelectorAll(s)];}
 async function start(){
   await OBR.onReady(async()=>{
     try {
+    await OBR.action.setWidth(520);
     currentUser=OBR.player.id;
     currentName=await OBR.player.getName();
     role=await OBR.player.getRole();
