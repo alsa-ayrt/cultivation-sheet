@@ -57,7 +57,7 @@ const defaultSheet = () => ({
   xp:{earned:0,spent:0,adjustment:0,checks:XP_TASKS.map(()=>false), history:[]},
   notes:""
 });
-let currentUser, currentName="", role, roomData={}, lastSyncedRoomData={}, dirtyBase=null, hasUnsavedChanges=false, sheetsConfig=null, sheetsVersionSupported=true, sheetsPoll=null, sheetsPollBusy=false, sheetsStatus="", selectedId=null, selectedIndependentId=null, sheet=null, isReady=false, partyPlayers=[], gmTab="characters", masterCatalogType="destiny", roomWriteQueue=Promise.resolve(), sidePanelOpen=null, sidePopoverExpanded=false, actionWidthQueue=Promise.resolve();
+let currentUser, currentName="", role, roomData={}, lastSyncedRoomData={}, dirtyBase=null, hasUnsavedChanges=false, sheetsConfig=null, sheetsVersionSupported=true, sheetsPoll=null, sheetsPollBusy=false, sheetsStatus="", selectedId=null, selectedIndependentId=null, sheet=null, isReady=false, partyPlayers=[], gmTab="characters", masterCatalogType="destiny", roomWriteQueue=Promise.resolve(), sidePanelOpen=null, sidePopoverExpanded=false, actionWidthQueue=Promise.resolve(), appView="launcher";
 
 const $ = (s,root=document)=>root.querySelector(s);
 const esc = (v="")=>String(v).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -254,8 +254,18 @@ function renderMasterTab(){
 }
 function render(){
   const main=$("#main");
+  setAppViewClasses();
   const preservedSideScroll=sidePanelOpen?($(`[data-side-panel-content="${sidePanelOpen}"]`)?.scrollTop||0):0;
   if(!isReady){main.innerHTML='<section class="panel">Aguardando o Owlbear Rodeo…</section>';return;}
+  if(appView==="launcher"){
+    main.innerHTML=`<section class="view-launcher" aria-label="Escolher visualização"><button type="button" class="view-choice" data-open-view="full" title="Abrir ficha completa"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5h9l4 4V21H6z"/><path d="M15 3.5V8h4M9 12h7M9 15.5h7M9 19h4"/></svg><span>Ficha</span></button><button type="button" class="view-choice" data-open-view="combat" title="Abrir armas equipadas"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 20 11-11M14 4l6 6M5 5l14 14M4 9l5-5M15 20l5-5"/><path d="m13 5 6 6M5 13l6 6"/></svg><span>Armas</span></button></section>`;
+    bind();return;
+  }
+  if(appView==="combat"){
+    const s=combatSheet(),weapons=(s?.inventory||[]).map((item,index)=>({item,index})).filter(({item})=>item.equipped&&sameItemType(item.type,"Arma"));
+    main.innerHTML=`<section class="combat-view"><div class="combat-head"><button type="button" class="icon-btn combat-back" data-open-view="launcher" aria-label="Voltar às opções" title="Voltar">‹</button><div><div class="eyebrow">ARMAS EQUIPADAS</div><h2>${esc(s?.name||"Personagem")}</h2></div><button type="button" class="icon-btn combat-full" data-open-view="full" aria-label="Abrir ficha completa" title="Ficha completa"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5h9l4 4V21H6z"/><path d="M15 3.5V8h4M9 12h7M9 15.5h7"/></svg></button></div>${weapons.length?weapons.map(({item,index})=>{const hasDamage=parseDamageDice(item.damageDice).length>0;return `<div class="combat-weapon"><span><b>${esc(item.name||"Arma sem nome")}</b>${item.damageVisible&&hasDamage?`<small>${esc(formatDamageDice(item.damageDice))}</small>`:""}</span><button type="button" class="primary" data-attack-item="${index}" ${hasDamage?"":'disabled title="O mestre ainda não configurou os dados de dano"'}>Atacar</button></div>`;}).join(""):'<p class="muted combat-empty">Nenhuma arma equipada.</p>'}</section>`;
+    bind();return;
+  }
   if(isGM()){
     if(gmTab==="master"){main.innerHTML=gmNavigation()+renderMasterTab()+renderTransferTools()+saveChangesBar();bind();closeSidePanel();return;}
     if(gmTab==="independent"){main.innerHTML=gmNavigation()+renderIndependentTab()+renderTransferTools()+saveChangesBar();bind();closeSidePanel();return;}
@@ -272,6 +282,27 @@ function render(){
   }
   bind();
   if(sidePanelOpen&&$(".sheet-layout")&&$(`[data-side-panel="${sidePanelOpen}"]`)){const panel=sidePanelOpen;openSidePanel(panel);$(`[data-side-panel-content="${panel}"]`)?.scrollTo(0,preservedSideScroll);}else if(sidePanelOpen||sidePopoverExpanded)closeSidePanel();
+}
+function combatSheet(){
+  if(!isGM())return currentRecord()?.sheet||sheet||freshSheet();
+  const independent=gmTab==="independent"?masterData().independent.find(record=>record.id===selectedIndependentId):null;
+  return independent?.sheet||roomData[selectedId]?.sheet||activeSheet();
+}
+function setAppViewClasses(){
+  const app=$("#app"),compact=appView!=="full";
+  app?.classList.toggle("compact-mode",compact);
+  app?.classList.toggle("launcher-mode",appView==="launcher");
+  app?.classList.toggle("combat-mode",appView==="combat");
+  app?.classList.toggle("full-mode",appView==="full");
+  document.body.classList.toggle("compact-mode",compact);
+  const switchButton=$("#show-view-menu");if(switchButton)switchButton.hidden=appView!=="full";
+}
+function changeAppView(view){
+  appView=view;
+  setAppViewClasses();
+  const dimensions=view==="full"?{width:580,height:760}:view==="combat"?{width:320,height:330}:{width:230,height:150};
+  Promise.all([OBR.action.setWidth(dimensions.width),OBR.action.setHeight(dimensions.height)]).catch(error=>console.warn("Não foi possível redimensionar o popover",error));
+  render();
 }
 function renderSheet(s,readonly){
   s.attrs ||= {fisico:5,mente:5,destreza:5,vontade:5}; s.resources ||= {pv:10,pvMax:10,qi:0,qiMax:0,destiny:10}; s.xp ||= {earned:0,spent:0,adjustment:0,checks:XP_TASKS.map(()=>false),history:[]}; s.xp.checks ||= XP_TASKS.map(()=>false);s.xp.spent ??=0;
@@ -408,6 +439,8 @@ function closeSidePanel(){
 }
 function bind(){
   const main=$("#main");if(main)main.onclick=event=>{if(event.target.closest("#advance-first-realm")){event.preventDefault();advanceFirstRealm();}};
+  $$ ("[data-open-view]").forEach(button=>button.addEventListener("click",()=>changeAppView(button.dataset.openView)));
+  $("#show-view-menu")?.addEventListener("click",()=>changeAppView("launcher"));
   $$ ("[data-open-side-panel]").forEach(button=>button.addEventListener("click",()=>{const key=button.dataset.openSidePanel;if(sidePanelOpen===key)closeSidePanel();else openSidePanel(key);}));
   $$ ("[data-close-side-panel]").forEach(button=>button.addEventListener("click",closeSidePanel));
   $$('[data-inventory][data-key="quantity"]').forEach(el=>{const item=editableSheet()?.inventory[Number(el.dataset.inventory)];if(!isGM()&&!item?.quantityEditable)el.disabled=true;});
@@ -508,7 +541,7 @@ function $$(s){return [...document.querySelectorAll(s)];}
 async function start(){
   await OBR.onReady(async()=>{
     try {
-    await OBR.action.setWidth(580);
+    await Promise.all([OBR.action.setWidth(230),OBR.action.setHeight(150)]);
     currentUser=OBR.player.id;
     currentName=await OBR.player.getName();
     role=await OBR.player.getRole();
@@ -525,6 +558,7 @@ async function start(){
       if(JSON.stringify(roomData)!==beforeCatalogSync)markDirty();
     }else if(roomData[currentUser]) sheet=roomData[currentUser].sheet||freshSheet();
     render();
+    OBR.action.onOpenChange(isOpen=>{if(isOpen&&appView!=="launcher")changeAppView("launcher");});
     OBR.room.onMetadataChange(async meta=>{
       const nextConfig=meta[SHEETS_KEY]&&typeof meta[SHEETS_KEY]==="object"?meta[SHEETS_KEY]:null;
       if(JSON.stringify(nextConfig)!==JSON.stringify(sheetsConfig)){

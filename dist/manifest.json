@@ -8,7 +8,7 @@
     "title": "Ficha",
     "icon": "/icon.svg",
     "popover": "/index.html",
-    "width": 1000,
-    "height": 760
+    "width": 230,
+    "height": 150
   }
 }
