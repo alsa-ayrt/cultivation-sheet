@@ -10,7 +10,7 @@ const root = document.querySelector("#initiative-ui");
 const notices = document.querySelector("#initiative-notifications");
 const empty = () => ({ open:false, visible:false, phase:"setup", entries:[], round:1, turn:0, rollCursor:0, candidates:[] });
 let state = empty(), gm = false, playerId = "";
-let trackerPopoverOpen = false;
+let trackerPopoverOpen = false, lastPopoverHeight = 0;
 let availableCollapsed = false, selectedEntryId = null;
 const pendingPrompts=new Map();
 
@@ -27,7 +27,7 @@ async function syncTrackerPopover() {
   if (IS_TRACKER_WINDOW) return;
   const shouldOpen=state.open&&(gm||state.visible);
   if(shouldOpen&&!trackerPopoverOpen){
-    try{await OBR.popover.open({id:POPOVER_ID,url:"/initiative-window.html",width:820,height:238,anchorReference:"POSITION",anchorPosition:{left:window.innerWidth/2,top:8},anchorOrigin:{horizontal:"CENTER",vertical:"TOP"},transformOrigin:{horizontal:"CENTER",vertical:"TOP"},hidePaper:true,disableClickAway:true,marginThreshold:8});trackerPopoverOpen=true;}
+    try{await OBR.popover.open({id:POPOVER_ID,url:"/initiative-window.html",width:780,height:100,anchorReference:"POSITION",anchorPosition:{left:window.innerWidth/2,top:8},anchorOrigin:{horizontal:"CENTER",vertical:"TOP"},transformOrigin:{horizontal:"CENTER",vertical:"TOP"},hidePaper:true,disableClickAway:true,marginThreshold:8});trackerPopoverOpen=true;lastPopoverHeight=100;}
     catch(error){console.error("Não foi possível abrir o battle tracker",error);}
   }else if(!shouldOpen&&trackerPopoverOpen){try{await OBR.popover.close(POPOVER_ID);}catch{}trackerPopoverOpen=false;}
 }
@@ -45,8 +45,9 @@ function render() {
       ${gm?`<aside class="initiative-available ${availableCollapsed?"is-collapsed":""}"><button class="available-toggle" data-action="toggle-available" title="${availableCollapsed?"Mostrar fichas":"Minimizar fichas"}">${availableCollapsed?"‹":"›"}</button>${!availableCollapsed?available.map(c=>`<button class="initiative-chip available-chip" data-add-candidate="${esc(c.id)}" title="Adicionar ${esc(c.name)}"><b>${esc(c.mark||"•")}</b></button>`).join(""):""}</aside>`:""}
       <div class="initiative-actions">${gm?`<button class="initiative-primary" data-action="main" ${state.phase==="setup"&&!state.entries.length?"disabled":""} ${state.phase==="rolling"?"disabled":""}>${actionLabel}</button>`:""}</div>
     </div>
-    ${gm&&selected?`<section class="initiative-details" style="--arrow-left:${Math.max(22,Math.min(700,selectedIndex*41+24))}px"><span class="details-arrow"></span><strong>${esc(selected.name)}</strong><label>Dados <input type="number" min="1" max="20" data-field="dice" value="${selected.dice}"></label><label>Bônus / prejuízo <input type="number" data-field="modifier" value="${selected.modifier}"></label><label>Vantagem <select data-field="advantage"><option value="none" ${selected.advantage==="none"?"selected":""}>Normal</option><option value="advantage" ${selected.advantage==="advantage"?"selected":""}>Vantagem</option><option value="disadvantage" ${selected.advantage==="disadvantage"?"selected":""}>Desvantagem</option></select></label>${selected.independent?`<label class="details-public"><input type="checkbox" data-field="publicResult" ${selected.publicResult?"checked":""}> Mostrar resultado</label>`:""}<span class="details-spacer"></span><button data-action="up" title="Mover à esquerda">←</button><button data-action="down" title="Mover à direita">→</button><button class="remove-entry" data-action="remove" title="Remover da lista">×</button></section>`:""}
+    ${gm&&selected?`<section class="initiative-details" style="--arrow-left:${Math.max(22,Math.min(680,selectedIndex*41+24))}px"><span class="details-arrow"></span><strong>${esc(selected.name)}</strong><label>Dados <input type="number" min="1" max="20" data-field="dice" value="${selected.dice}"></label><label>Bônus / prejuízo <input type="number" data-field="modifier" value="${selected.modifier}"></label><label>Vantagem <select data-field="advantage"><option value="none" ${selected.advantage==="none"?"selected":""}>Normal</option><option value="advantage" ${selected.advantage==="advantage"?"selected":""}>Vantagem</option><option value="disadvantage" ${selected.advantage==="disadvantage"?"selected":""}>Desvantagem</option></select></label>${selected.independent?`<label class="details-public"><input type="checkbox" data-field="publicResult" ${selected.publicResult?"checked":""}> Mostrar resultado</label>`:""}<button data-action="toggle-details" title="Minimizar configurações">⌃</button><button data-action="up" title="Mover à esquerda">←</button><button data-action="down" title="Mover à direita">→</button><button class="remove-entry" data-action="remove" title="Remover da lista">×</button></section>`:""}
   </section>`;
+  if(IS_TRACKER_WINDOW){const height=selected?150:100;if(height!==lastPopoverHeight){lastPopoverHeight=height;OBR.popover.setHeight(POPOVER_ID,height).catch(()=>{});}}
 }
 function toast(message, action) {
   const card=document.createElement("div"); card.className="initiative-notice";
@@ -92,7 +93,7 @@ async function requestNextInitiative(){
   if(!gm||state.phase!=="rolling")return;
   const entry=state.entries[state.rollCursor];
   if(!entry){state.entries.sort((a,b)=>b.result-a.result);state.phase="ready";await save();return;}
-  if(entry.independent){const ok=await masterRoll(entry);if(!ok)return;state.rollCursor++;await save();await requestNextInitiative();return;}
+  if(entry.independent){entry.requestId=crypto.randomUUID();await save();await showRollPrompt(entry);return;}
   entry.requestId=crypto.randomUUID();await save();
   await OBR.broadcast.sendMessage(`${NS}/initiative-request`,{...entry,requestId:entry.requestId},{destination:"ALL"});
 }
@@ -101,7 +102,8 @@ async function act(action, card) {
   const rawIndex=Number(card?.dataset.index), selectedIndex=state.entries.findIndex(x=>x.id===selectedEntryId), index=Number.isInteger(rawIndex)?rawIndex:selectedIndex, entry=index>=0?state.entries[index]:null;
   if(action==="close"){state.open=false;await save();return;}
   if(action==="toggle-available"){availableCollapsed=!availableCollapsed;render();return;}
-  if(action==="add") {const id=card?.dataset.candidate,c=state.candidates.find(x=>x.id===id);if(c){const previousPhase=state.phase,oldLength=state.entries.length,added=entryFor(c);state.entries.push(added);selectedEntryId=added.id;if(previousPhase==="ready"){state.phase="rolling";state.rollCursor=oldLength;}await save();if(previousPhase==="battle"){if(added.independent)await masterRoll(added);else{added.requestId=crypto.randomUUID();await save();await OBR.broadcast.sendMessage(`${NS}/initiative-request`,{...added,requestId:added.requestId},{destination:"ALL"});}}else if(previousPhase==="ready")await requestNextInitiative();}return;}
+  if(action==="toggle-details"){selectedEntryId=null;render();return;}
+  if(action==="add") {const id=card?.dataset.candidate,c=state.candidates.find(x=>x.id===id);if(c){const previousPhase=state.phase,oldLength=state.entries.length,added=entryFor(c);state.entries.push(added);selectedEntryId=added.id;if(previousPhase==="ready"){state.phase="rolling";state.rollCursor=oldLength;}await save();if(previousPhase==="battle"){added.requestId=crypto.randomUUID();await save();if(added.independent)await showRollPrompt(added);else await OBR.broadcast.sendMessage(`${NS}/initiative-request`,{...added,requestId:added.requestId},{destination:"ALL"});}else if(previousPhase==="ready")await requestNextInitiative();}return;}
   if(action==="remove"&&entry){const currentId=state.entries[state.turn]?.id;state.entries.splice(index,1);if(state.phase==="battle"){const found=state.entries.findIndex(x=>x.id===currentId);state.turn=found>=0?found:Math.min(index,Math.max(0,state.entries.length-1));}await save();return;}
   if((action==="up"||action==="down")&&entry){const next=index+(action==="up"?-1:1);if(next>=0&&next<state.entries.length){const currentId=state.entries[state.turn]?.id;[state.entries[index],state.entries[next]]=[state.entries[next],state.entries[index]];if(state.phase==="battle")state.turn=Math.max(0,state.entries.findIndex(x=>x.id===currentId));await save();}return;}
   if(action==="retry-roll"&&state.phase==="rolling"){await requestNextInitiative();return;}
@@ -120,7 +122,7 @@ OBR.onReady(async()=>{
   OBR.room.onMetadataChange(meta=>{state=metadataState(meta);render();syncTrackerPopover();});
   OBR.broadcast.onMessage(`${NS}/initiative-state`,event=>{state=clean(event.data);render();syncTrackerPopover();});
   if(!IS_TRACKER_WINDOW)OBR.broadcast.onMessage(`${NS}/initiative-request`,event=>{const entry=event.data;if(entry?.playerId!==playerId||!entry.requestId)return;showRollPrompt(entry);});
-  if(!IS_TRACKER_WINDOW)OBR.broadcast.onMessage(`${NS}/initiative-roll-click`,async event=>{const request=event.data,entry=pendingPrompts.get(request?.requestId);if(!entry||request.playerId!==playerId)return;pendingPrompts.delete(request.requestId);try{await OBR.popover.close(PROMPT_ID);}catch{}await doPlayerRoll(entry);});
+  if(!IS_TRACKER_WINDOW)OBR.broadcast.onMessage(`${NS}/initiative-roll-click`,async event=>{const request=event.data,entry=pendingPrompts.get(request?.requestId);if(!entry||request.playerId!==playerId)return;pendingPrompts.delete(request.requestId);try{await OBR.popover.close(PROMPT_ID);}catch{}if(entry.independent){if(!gm)return;const ok=await masterRoll(entry);if(!ok){await showRollPrompt(entry);return;}if(state.phase==="rolling"){state.rollCursor++;await save();await requestNextInitiative();}}else await doPlayerRoll(entry);});
   if(!IS_TRACKER_WINDOW)OBR.broadcast.onMessage(`${NS}/initiative-result`,async event=>{if(!gm)return;const result=event.data,entry=state.entries.find(x=>x.id===result?.id&&x.requestId===result.requestId&&x.playerId===result.playerId);if(!entry)return;const currentId=state.entries[state.turn]?.id;entry.result=Number(result.total);entry.raw=result.raw;entry.requestId="";if(state.phase==="battle"){state.entries.sort((a,b)=>(b.result??-Infinity)-(a.result??-Infinity));state.turn=Math.max(0,state.entries.findIndex(x=>x.id===currentId));}else if(state.phase==="rolling")state.rollCursor++;await save();await OBR.broadcast.sendMessage(`${NS}/initiative-public-result`,{name:entry.name,mark:entry.mark,total:entry.result,raw:result.raw,dex:result.dex,modifier:result.modifier,advantage:result.advantage,show:true},{destination:"ALL"});if(state.phase==="rolling")await requestNextInitiative();});
   if(!IS_TRACKER_WINDOW)OBR.broadcast.onMessage(`${NS}/initiative-public-result`,event=>{const d=event.data;if(d?.show){const modifier=Number(d.modifier||0),modText=modifier>=0?` + ${modifier}`:` − ${Math.abs(modifier)}`,advText=d.advantage==="advantage"?" (vantagem)":d.advantage==="disadvantage"?" (desvantagem)":"";toast(`Iniciativa${advText} · ${d.mark||""} ${d.name}: ${d.raw} + Destreza ${d.dex}${modText} = ${d.total}`);}});
 });
