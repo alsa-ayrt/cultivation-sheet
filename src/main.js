@@ -23,6 +23,7 @@ const FIRST_REALM_STAGES=[
 const INVENTORY_TYPES=["Arma","Minério","Material","Erva","Armadura","Capacete","Luvas","Botas","Calça","Caldeirão","Ferramenta","Pílula","Acessório","Bolsa","Outros"];
 const BASE_EQUIPMENT_TYPES=new Set(["Arma","Capacete","Armadura","Calça","Luvas","Botas","Bolsa","Acessório"]);
 const ITEM_DAMAGE_TYPES=["d4","d6","d8","d10","d12","d20","d100"];
+const PROFICIENCY_DAMAGE_MULTIPLIERS=[0.25,0.5,0.75,1,1.1,1.25,1.5,2,2.5,3];
 function allInventoryTypes(){const custom=masterData().inventoryTypes||[];return [...new Set([...INVENTORY_TYPES,...custom])];}
 function defaultEquipmentRules(){return Object.fromEntries(allInventoryTypes().map(type=>[type,{enabled:BASE_EQUIPMENT_TYPES.has(type),limit:type==="Acessório"?2:1}]));}
 function normalizeEquipmentRules(rules){const defaults=defaultEquipmentRules();for(const type of allInventoryTypes()){const old=rules?.[type];if(typeof old==="number")defaults[type]={enabled:old>0,limit:Math.max(0,old)};else if(old&&typeof old==="object")defaults[type]={enabled:old.enabled===undefined?defaults[type].enabled:!!old.enabled,limit:Math.max(0,Math.floor(n(old.limit??defaults[type].limit)))};}return defaults;}
@@ -37,9 +38,18 @@ async function requestDicePlusRoll(diceNotation){
     setTimeout(()=>{unsubscribe();resolve(false);},1000);
   });
   if(!ready){alert("Dice+ não respondeu. Confira se a extensão Dice+ está instalada e ativada nesta sala do Owlbear Rodeo.");return;}
-  await OBR.broadcast.sendMessage("dice-plus/roll-request",{
-    rollId:crypto.randomUUID(),playerId,playerName,rollTarget:"everyone",diceNotation,showResults:true,timestamp:Date.now(),source
-  },{destination:"ALL"});
+  const rollId=crypto.randomUUID();
+  return new Promise((resolve,reject)=>{
+    let finished=false;
+    const cleanup=()=>{clearTimeout(timer);unsubscribeResult();unsubscribeError();};
+    const finish=(error,result)=>{if(finished)return;finished=true;cleanup();error?reject(error):resolve(result);};
+    const unsubscribeResult=OBR.broadcast.onMessage(`${source}/roll-result`,event=>{if(event.data?.rollId===rollId)finish(null,event.data);});
+    const unsubscribeError=OBR.broadcast.onMessage(`${source}/roll-error`,event=>{if(event.data?.rollId===rollId&&!event.data.warning)finish(new Error(event.data.error?.message||event.data.error||"O Dice+ recusou a rolagem."));});
+    const timer=setTimeout(()=>finish(new Error("Tempo esgotado esperando o resultado do Dice+.")),60000);
+    OBR.broadcast.sendMessage("dice-plus/roll-request",{
+      rollId,playerId,playerName,rollTarget:"everyone",diceNotation,showResults:false,timestamp:Date.now(),source
+    },{destination:"ALL"}).catch(error=>finish(error));
+  });
 }
 function optionValue(option){return Array.isArray(option)?option[0]:option;}
 function optionLabel(option){return Array.isArray(option)?option[1]:option;}
@@ -57,7 +67,7 @@ const defaultSheet = () => ({
   xp:{earned:0,spent:0,adjustment:0,checks:XP_TASKS.map(()=>false), history:[]},
   notes:""
 });
-let currentUser, currentName="", role, roomData={}, lastSyncedRoomData={}, dirtyBase=null, hasUnsavedChanges=false, sheetsConfig=null, sheetsVersionSupported=true, sheetsPoll=null, sheetsPollBusy=false, sheetsStatus="", selectedId=null, selectedIndependentId=null, sheet=null, isReady=false, partyPlayers=[], gmTab="characters", masterCatalogType="destiny", roomWriteQueue=Promise.resolve(), sidePanelOpen=null, sidePopoverExpanded=false, actionWidthQueue=Promise.resolve(), appView="launcher";
+let currentUser, currentName="", role, roomData={}, lastSyncedRoomData={}, dirtyBase=null, hasUnsavedChanges=false, sheetsConfig=null, sheetsVersionSupported=true, sheetsPoll=null, sheetsPollBusy=false, sheetsStatus="", selectedId=null, selectedIndependentId=null, sheet=null, isReady=false, partyPlayers=[], gmTab="characters", masterCatalogType="destiny", roomWriteQueue=Promise.resolve(), sidePanelOpen=null, sidePopoverExpanded=false, actionWidthQueue=Promise.resolve(), appView="launcher", lastCombatRoll=null;
 
 const $ = (s,root=document)=>root.querySelector(s);
 const esc = (v="")=>String(v).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -229,9 +239,9 @@ function renderTransferTools(){return `<section class="panel transfer-tools"><di
 function renderEquipmentPanel(s,readonly){
   if(readonly)return "";
   const rules=normalizeEquipmentRules(s.equipmentRules),types=allInventoryTypes().filter(type=>isGM()||rules[type].enabled||(s.inventory||[]).some(item=>sameItemType(item.type,type)&&item.equipped));
-  const categories=types.map(type=>{const rule=rules[type],equipped=(s.inventory||[]).map((item,index)=>({item,index})).filter(x=>sameItemType(x.item.type,type)&&x.item.equipped),available=(s.inventory||[]).map((item,index)=>({item,index})).filter(x=>sameItemType(x.item.type,type)&&!x.item.equipped&&n(x.item.quantity)>0);return `<section class="equipment-type"><div class="equipment-type-head"><b>${esc(type)}</b><small>${equipped.length} / ${rule.limit} equipado(s)</small></div>${equipped.map(({item,index})=>`<div class="equipment-item"><span><b>${esc(item.name||"Item sem nome")}</b>${itemCombatText(item)?`<small>${esc(itemCombatText(item))}</small>`:""}</span>${sameItemType(type,"Arma")&&item.damageVisible&&parseDamageDice(item.damageDice).length?`<button class="primary" data-attack-item="${index}" title="Rolar dano da arma">Atacar</button>`:""}<button class="secondary" data-unequip-item="${index}">Remover</button></div>`).join("")||'<small class="muted">Nenhum item equipado.</small>'}${rule.enabled&&equipped.length<rule.limit?available.map(({item,index})=>`<div class="equipment-item"><span>${esc(item.name||"Item sem nome")}</span><button class="secondary" data-equip-item="${index}">Equipar</button></div>`).join(""):""}</section>`;}).join("");
+  const categories=types.map(type=>{const rule=rules[type],equipped=(s.inventory||[]).map((item,index)=>({item,index})).filter(x=>sameItemType(x.item.type,type)&&x.item.equipped),available=(s.inventory||[]).map((item,index)=>({item,index})).filter(x=>sameItemType(x.item.type,type)&&!x.item.equipped&&n(x.item.quantity)>0);return `<section class="equipment-type"><div class="equipment-type-head"><b>${esc(type)}</b><small>${equipped.length} / ${rule.limit} equipado(s)</small></div>${equipped.map(({item,index})=>`<div class="equipment-item"><span><b>${esc(item.name||"Item sem nome")}</b>${itemCombatText(item)?`<small>${esc(itemCombatText(item))}</small>`:""}</span>${sameItemType(type,"Arma")&&parseDamageDice(item.damageDice).length?`<div class="weapon-actions"><button class="primary" data-combat-action="damage" data-weapon-index="${index}">Rolar dano</button><button class="secondary" data-combat-action="attack" data-weapon-index="${index}">Atacar</button></div>`:""}<button class="secondary" data-unequip-item="${index}">Remover</button></div>`).join("")||'<small class="muted">Nenhum item equipado.</small>'}${rule.enabled&&equipped.length<rule.limit?available.map(({item,index})=>`<div class="equipment-item"><span>${esc(item.name||"Item sem nome")}</span><button class="secondary" data-equip-item="${index}">Equipar</button></div>`).join(""):""}</section>`;}).join("");
   const rulesEditor=isGM()?`<details class="equipment-settings" open><summary>Configurar vagas (mestre)</summary><p class="hint">Ative os tipos permitidos e ajuste o limite de itens equipados para esta ficha.</p>${allInventoryTypes().map(type=>`<div class="equipment-rule"><label><input type="checkbox" data-equipment-enabled="${esc(type)}" ${rules[type].enabled?"checked":""}><span>${esc(type)}</span></label><input type="number" min="0" data-equipment-limit="${esc(type)}" value="${rules[type].limit}" aria-label="Limite de ${esc(type)}"></div>`).join("")}</details>`:"";
-  return `<button class="equipment-tab-button sheet-side-tab" id="open-equipment" aria-label="Equipamentos" title="Equipamentos"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 14a7 7 0 0 1 14 0v4h-4l-1.5-2h-3L9 18H5v-4Z"/><path d="M8 13h8M12 9v5M12 3c-1.5 1-2.5 2.2-3 3.5M12 3c2 .7 3.4 2.2 4 4"/></svg></button><aside class="sheet-side-panel equipment-window" id="equipment-panel" data-side-panel="equipment" hidden><div class="equipment-drawer-head"><div><div class="eyebrow">PERSONAGEM</div><h2>Equipamentos</h2></div><button class="icon-btn" id="close-equipment" aria-label="Fechar">×</button></div><div class="equipment-window-content side-panel-content" data-side-panel-content="equipment">${categories||'<p class="muted">Nenhum tipo de item pode ser equipado nesta ficha.</p>'}${rulesEditor}</div></aside>`;
+  return `<button class="equipment-tab-button sheet-side-tab" id="open-equipment" aria-label="Equipamentos" title="Equipamentos"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 14a7 7 0 0 1 14 0v4h-4l-1.5-2h-3L9 18H5v-4Z"/><path d="M8 13h8M12 9v5M12 3c-1.5 1-2.5 2.2-3 3.5M12 3c2 .7 3.4 2.2 4 4"/></svg></button><aside class="sheet-side-panel equipment-window" id="equipment-panel" data-side-panel="equipment" hidden><div class="equipment-drawer-head"><div><div class="eyebrow">PERSONAGEM</div><h2>Equipamentos</h2></div><button class="icon-btn" id="close-equipment" aria-label="Fechar">×</button></div><div class="equipment-window-content side-panel-content" data-side-panel-content="equipment">${categories||'<p class="muted">Nenhum tipo de item pode ser equipado nesta ficha.</p>'}${lastCombatRoll?renderCombatRollResult(lastCombatRoll):""}${rulesEditor}</div></aside>`;
 }
 function safeFileName(value){return String(value||"ficha").normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^a-zA-Z0-9_-]+/g,"-").replace(/^-|-$/g,"").toLowerCase()||"ficha";}
 function downloadJSON(data,name){const blob=new Blob([JSON.stringify(data,null,2)],{type:"application/json"}),url=URL.createObjectURL(blob),link=document.createElement("a");link.href=url;link.download=name;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
@@ -263,7 +273,7 @@ function render(){
   }
   if(appView==="combat"){
     const s=combatSheet(),weapons=(s?.inventory||[]).map((item,index)=>({item,index})).filter(({item})=>item.equipped&&sameItemType(item.type,"Arma"));
-    main.innerHTML=`<section class="combat-view"><div class="combat-head"><button type="button" class="icon-btn combat-back" data-open-view="launcher" aria-label="Voltar às opções" title="Voltar">‹</button><div><div class="eyebrow">ARMAS EQUIPADAS</div><h2>${esc(s?.name||"Personagem")}</h2></div><button type="button" class="icon-btn combat-full" data-open-view="full" aria-label="Abrir ficha completa" title="Ficha completa"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5h9l4 4V21H6z"/><path d="M15 3.5V8h4M9 12h7M9 15.5h7"/></svg></button></div>${weapons.length?weapons.map(({item,index})=>{const hasDamage=parseDamageDice(item.damageDice).length>0;return `<div class="combat-weapon"><span><b>${esc(item.name||"Arma sem nome")}</b>${item.damageVisible&&hasDamage?`<small>${esc(formatDamageDice(item.damageDice))}</small>`:""}</span><button type="button" class="primary" data-attack-item="${index}" ${hasDamage?"":'disabled title="O mestre ainda não configurou os dados de dano"'}>Atacar</button></div>`;}).join(""):'<p class="muted combat-empty">Nenhuma arma equipada.</p>'}</section>`;
+    main.innerHTML=`<section class="combat-view"><div class="combat-head"><button type="button" class="icon-btn combat-back" data-open-view="launcher" aria-label="Voltar às opções" title="Voltar">‹</button><div><div class="eyebrow">ARMAS EQUIPADAS</div><h2>${esc(s?.name||"Personagem")}</h2></div><button type="button" class="icon-btn combat-full" data-open-view="full" aria-label="Abrir ficha completa" title="Ficha completa"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5h9l4 4V21H6z"/><path d="M15 3.5V8h4M9 12h7M9 15.5h7"/></svg></button></div>${weapons.length?weapons.map(({item,index})=>{const hasDamage=parseDamageDice(item.damageDice).length>0;return `<div class="combat-weapon"><span><b>${esc(item.name||"Arma sem nome")}</b>${item.damageVisible&&hasDamage?`<small>${esc(formatDamageDice(item.damageDice))}</small>`:""}</span><div class="weapon-actions"><button type="button" class="primary" data-combat-action="damage" data-weapon-index="${index}" ${hasDamage?"":'disabled title="O mestre ainda não configurou os dados de dano"'}>Rolar dano</button><button type="button" class="secondary" data-combat-action="attack" data-weapon-index="${index}">Atacar</button></div></div>`;}).join(""):'<p class="muted combat-empty">Nenhuma arma equipada.</p>'}${lastCombatRoll?renderCombatRollResult(lastCombatRoll):""}</section>`;
     bind();return;
   }
   if(isGM()){
@@ -287,6 +297,18 @@ function combatSheet(){
   if(!isGM())return currentRecord()?.sheet||sheet||freshSheet();
   const independent=gmTab==="independent"?masterData().independent.find(record=>record.id===selectedIndependentId):null;
   return independent?.sheet||roomData[selectedId]?.sheet||activeSheet();
+}
+function effectivePhysical(s){return n(s?.attrs?.fisico)+n(activeItemBonuses(s||{})["attrs.fisico"]);}
+function weaponProficiency(s,item){
+  const names=new Set((item.specializations||[]).map(catalogName));
+  const learned=[...(s.skills||[]),...(s.specialSkills||[])].filter(skill=>skill.status==="approved"&&names.has(catalogName(skill.name))).sort((a,b)=>n(b.level)-n(a.level));
+  const level=Math.max(0,Math.min(9,Math.floor(n(learned[0]?.level))));
+  return {name:learned[0]?.name||"Sem proficiência compatível",level,multiplier:PROFICIENCY_DAMAGE_MULTIPLIERS[level]};
+}
+function formatCombatNumber(value){return Number(value).toLocaleString("pt-BR",{maximumFractionDigits:2});}
+function renderCombatRollResult(roll){
+  if(roll.kind==="attack")return `<div class="combat-result"><b>Resultado do ataque</b><span>${roll.dieTotal} + Físico ${roll.physical} = <strong>${formatCombatNumber(roll.total)}</strong></span></div>`;
+  return `<div class="combat-result"><b>Dano de ${esc(roll.weaponName)}</b><span>⌈(${roll.dieTotal} + ⌊Físico ${roll.physical} ÷ 2⌋ ${roll.physicalHalf}) × ${formatCombatNumber(roll.multiplier)} (${esc(roll.proficiencyName)}, nível ${roll.level})⌉ = <strong>${formatCombatNumber(roll.total)}</strong></span></div>`;
 }
 function setAppViewClasses(){
   const app=$("#app"),compact=appView!=="full";
@@ -521,7 +543,20 @@ function bind(){
   $("#close-inventory")?.addEventListener("click",closeSidePanel);
   $$ ("[data-equip-item]").forEach(b=>b.addEventListener("click",async()=>{const t=editableSheet(),item=t?.inventory[Number(b.dataset.equipItem)],rules=normalizeEquipmentRules(t?.equipmentRules);if(!t||!item)return;const type=allInventoryTypes().find(x=>sameItemType(x,item.type))||"Outros",rule=rules[type],used=t.inventory.filter(x=>sameItemType(x.type,type)&&x.equipped).length;if(!rule?.enabled){alert(`O mestre não habilitou equipamentos do tipo ${type}.`);return;}if(used>=rule.limit){alert(`Todas as vagas de ${type} estão ocupadas (${used}/${rule.limit}).`);return;}if(n(item.quantity)<1){alert("A quantidade deste item precisa ser maior que zero.");return;}item.equipped=true;await persist();render();openSidePanel("equipment");}));
   $$ ("[data-unequip-item]").forEach(b=>b.addEventListener("click",async()=>{const item=editableSheet()?.inventory[Number(b.dataset.unequipItem)];if(!item)return;item.equipped=false;await persist();render();openSidePanel("equipment");}));
-  $$ ("[data-attack-item]").forEach(b=>b.addEventListener("click",async()=>{const item=editableSheet()?.inventory[Number(b.dataset.attackItem)];if(!item||!item.equipped||!sameItemType(item.type,"Arma")||!item.damageVisible)return;const diceNotation=formatDamageDice(item.damageDice);if(!diceNotation){alert("Esta arma não tem dados de dano configurados.");return;}b.disabled=true;b.textContent="Rolando…";try{await requestDicePlusRoll(diceNotation);}catch(error){alert(`Não foi possível enviar a rolagem ao Dice+: ${error.message||error}`);}finally{if(b.isConnected){b.disabled=false;b.textContent="Atacar";}}}));
+  $$ ("[data-combat-action]").forEach(b=>b.addEventListener("click",async()=>{
+    const s=isGM()?combatSheet():editableSheet(),index=Number(b.dataset.weaponIndex),item=s?.inventory?.[index],kind=b.dataset.combatAction;
+    if(!s||!item||!item.equipped||!sameItemType(item.type,"Arma"))return;
+    const notation=kind==="attack"?"1d20":formatDamageDice(item.damageDice);if(!notation)return;
+    const physical=effectivePhysical(s),proficiency=weaponProficiency(s,item);b.disabled=true;b.textContent="Rolando…";
+    try{
+      const result=await requestDicePlusRoll(notation);if(!result?.result)return;
+      const dieTotal=n(result.result.totalValue);
+      if(kind==="attack")lastCombatRoll={kind,weaponName:item.name||"Arma",dieTotal,physical,total:dieTotal+physical};
+      else{const physicalHalf=Math.floor(physical/2),baseDamage=dieTotal+physicalHalf;lastCombatRoll={kind,weaponName:item.name||"Arma",dieTotal,physical,physicalHalf,level:proficiency.level,proficiencyName:proficiency.name,multiplier:proficiency.multiplier,total:Math.ceil(baseDamage*proficiency.multiplier)};}
+      render();
+    }catch(error){alert(`Não foi possível concluir a rolagem no Dice+: ${error.message||error}`);}
+    finally{if(b.isConnected){b.disabled=false;b.textContent=kind==="attack"?"Atacar":"Rolar dano";}}
+  }));
   $$ ("[data-equipment-enabled]").forEach(el=>el.addEventListener("change",async()=>{if(!isGM())return;const t=editableSheet(),type=el.dataset.equipmentEnabled;t.equipmentRules=normalizeEquipmentRules(t.equipmentRules);t.equipmentRules[type].enabled=el.checked;if(!el.checked)t.inventory.filter(item=>sameItemType(item.type,type)).forEach(item=>item.equipped=false);await persist();render();openSidePanel("equipment");}));
   $$ ("[data-equipment-limit]").forEach(el=>el.addEventListener("change",async()=>{if(!isGM())return;const t=editableSheet(),type=el.dataset.equipmentLimit;t.equipmentRules=normalizeEquipmentRules(t.equipmentRules);const limit=Math.max(0,Math.floor(n(el.value)));t.equipmentRules[type].limit=limit;t.inventory.filter(item=>sameItemType(item.type,type)&&item.equipped).slice(limit).forEach(item=>item.equipped=false);await persist();render();openSidePanel("equipment");}));
   $$ ("[data-trait-remove]").forEach(b=>b.addEventListener("click",async()=>{editableSheet().traits.splice(Number(b.dataset.index),1);await persist();render();}));
