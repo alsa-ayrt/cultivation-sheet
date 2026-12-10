@@ -1,6 +1,16 @@
 import { defineConfig } from "vite";
+import { fileURLToPath } from "node:url";
 export default defineConfig({
   base: "./",
   server: { cors: { origin: "https://www.owlbear.rodeo" } },
-  build: { outDir: "dist", emptyOutDir: true }
+  build: {
+    outDir: "dist",
+    emptyOutDir: true,
+    rollupOptions: {
+      input: {
+        main: fileURLToPath(new URL("./index.html", import.meta.url)),
+        background: fileURLToPath(new URL("./background.html", import.meta.url))
+      }
+    }
+  }
 });

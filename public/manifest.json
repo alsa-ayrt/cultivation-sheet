@@ -4,6 +4,7 @@
   "manifest_version": 1,
   "description": "Fichas individuais de personagem para o RPG Mundo de Cultivo.",
   "author": "Mundo de Cultivo",
+  "background_url": "/background.html",
   "action": {
     "title": "Ficha",
     "icon": "/icon.svg",
