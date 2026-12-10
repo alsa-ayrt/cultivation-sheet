@@ -10,7 +10,7 @@ OBR.onReady(async () => {
       fullScreen: true,
       hideBackdrop: true,
       hidePaper: true,
-      disablePointerEvents: true
+      disablePointerEvents: false
     });
   } catch (error) {
     console.error("Não foi possível abrir o aviso de rolagem", error);

@@ -4,6 +4,7 @@ import "./style.css";
 const NS = "com.mundodecultivo.sheet";
 const KEY = `${NS}/room-data`;
 const SHEETS_KEY = `${NS}/sheets-config`;
+const BATTLE_KEY = `${NS}/initiative-state`;
 const MASTER_DATA_KEY = "__master_data__";
 const XP_TASKS = [
   ["Participou de uma nova sessão",1],["Enfrentou um desafio fácil",1],
@@ -152,6 +153,11 @@ async function commitChanges(){
 }
 function currentRecord(){ return roomData[currentUser] || null; }
 function masterData(){const data=roomData[MASTER_DATA_KEY] ||= {independent:[],catalog:{},recipeTypes:["Forja","Alquimia","Talismãs","Formações"]};delete data.changeLog;data.independent ||= [];data.catalog ||= {};data.recipeTypes ||= ["Forja","Alquimia","Talismãs","Formações"];data.inventoryTypes ||= [];return data;}
+function initiativeCandidates(){
+  const players=Object.entries(roomData).filter(([id,r])=>id!==MASTER_DATA_KEY&&r?.sheet&&r?.ownerId&&String(r.combatMark||"").trim()).map(([id,r])=>({id,playerId:id,independent:false,name:r.sheet.name||r.ownerName||"Personagem",mark:String(r.combatMark||""),dex:n(r.sheet.attrs?.destreza)}));
+  const independent=masterData().independent.filter(r=>r?.sheet&&String(r.combatMark||"").trim()).map(r=>({id:"independent:"+r.id,sheetId:r.id,independent:true,name:r.sheet.name||"Ficha independente",mark:String(r.combatMark||""),dex:n(r.sheet.attrs?.destreza)}));
+  return [...players,...independent];
+}
 function activeRecord(){ return isGM() ? (gmTab==="master"?null:gmTab==="independent"?masterData().independent.find(x=>x.id===selectedIndependentId):roomData[selectedId]) : roomData[currentUser]; }
 function activeSheet(){ return activeRecord()?.sheet || freshSheet(); }
 function editableSheet(){ if(isGM())return activeRecord()?.sheet; const own=currentRecord()?.sheet;if(own)sheet=own;return sheet; }
@@ -252,7 +258,7 @@ function downloadJSON(data,name){const blob=new Blob([JSON.stringify(data,null,2
 function renderIndependentTab(){
   const records=masterData().independent;
   if(!selectedIndependentId&&records.length)selectedIndependentId=records[0].id;
-  const list=`<section class="panel"><div class="section-head"><h2>Fichas independentes</h2><button class="primary" id="create-independent">+ Criar ficha independente</button></div><div class="player-list">${records.map(r=>`<div class="player-choice ${selectedIndependentId===r.id?"active":""}"><button class="player-select" data-select-independent="${esc(r.id)}"><span>${esc(r.sheet?.name||"Ficha sem nome")}</span><small>Ficha do mestre</small></button><button class="icon-btn" data-delete-independent="${esc(r.id)}" title="Excluir ficha">×</button></div>`).join("")||'<p class="muted">Nenhuma ficha independente criada.</p>'}</div></section>`;
+  const list=`<section class="panel"><div class="section-head"><h2>Fichas independentes</h2><button class="primary" id="create-independent">+ Criar ficha independente</button></div><div class="player-list">${records.map(r=>`<div class="player-choice ${selectedIndependentId===r.id?"active":""}"><button class="player-select" data-select-independent="${esc(r.id)}"><span>${esc(r.sheet?.name||"Ficha sem nome")}</span><small>Ficha do mestre</small></button><input class="combat-mark-input" maxlength="2" aria-label="Marca da ficha independente (até 2 letras ou números)" placeholder="—" value="${esc(r.combatMark||"")}" data-independent-mark="${esc(r.id)}"><button class="icon-btn" data-delete-independent="${esc(r.id)}" title="Excluir ficha">×</button></div>`).join("")||'<p class="muted">Nenhuma ficha independente criada.</p>'}</div></section>`;
   return list+(selectedIndependentId&&activeRecord()?renderSheet(activeRecord().sheet,false):'<section class="panel muted">Crie ou selecione uma ficha independente.</section>');
 }
 function renderMasterTab(){
@@ -272,7 +278,7 @@ function render(){
   const preservedSideScroll=sidePanelOpen?($(`[data-side-panel-content="${sidePanelOpen}"]`)?.scrollTop||0):0;
   if(!isReady){main.innerHTML='<section class="panel">Aguardando o Owlbear Rodeo…</section>';return;}
   if(appView==="launcher"){
-    main.innerHTML=`<section class="view-launcher" aria-label="Escolher visualização"><button type="button" class="view-choice" data-open-view="full" title="Abrir ficha completa"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5h9l4 4V21H6z"/><path d="M15 3.5V8h4M9 12h7M9 15.5h7M9 19h4"/></svg><span>Ficha</span></button><button type="button" class="view-choice" data-open-view="combat" title="Abrir armas equipadas"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 20 11-11M14 4l6 6M5 5l14 14M4 9l5-5M15 20l5-5"/><path d="m13 5 6 6M5 13l6 6"/></svg><span>Armas</span></button></section>`;
+    main.innerHTML=`<section class="view-launcher" aria-label="Escolher visualização"><button type="button" class="view-choice" data-open-view="full" title="Abrir ficha completa"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5h9l4 4V21H6z"/><path d="M15 3.5V8h4M9 12h7M9 15.5h7M9 19h4"/></svg><span>Ficha</span></button><button type="button" class="view-choice" data-open-view="combat" title="Abrir armas equipadas"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 20 11-11M14 4l6 6M5 5l14 14M4 9l5-5M15 20l5-5"/><path d="m13 5 6 6M5 13l6 6"/></svg><span>Armas</span></button>${isGM()?`<button type="button" class="view-choice initiative-choice" id="toggle-initiative" title="Abrir ou fechar o battle tracker"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4z"/><path d="M8 9h2v2H8zM14 9h2v2h-2zM8 14h2v2H8zM14 14h2v2h-2z"/></svg><span>Iniciativa</span></button>`:""}</section>`;
     bind();return;
   }
   if(appView==="combat"){
@@ -341,7 +347,7 @@ function setAppViewClasses(){
 function changeAppView(view){
   appView=view;
   setAppViewClasses();
-  const dimensions=view==="full"?{width:580,height:760}:view==="combat"?{width:isGM()?390:320,height:390}:{width:230,height:150};
+  const dimensions=view==="full"?{width:580,height:760}:view==="combat"?{width:isGM()?390:320,height:390}:{width:230,height:isGM()?220:150};
   Promise.all([OBR.action.setWidth(dimensions.width),OBR.action.setHeight(dimensions.height)]).catch(error=>console.warn("Não foi possível redimensionar o popover",error));
   render();
 }
@@ -494,6 +500,9 @@ function bind(){
   $("#clear-extension-data")?.addEventListener("click",async()=>{if(!isGM())return;if(!confirm("Apagar todas as fichas e dados desta extensão nesta sala? Isso também apaga a linha da planilha conectada."))return;try{if(sheetsConfig)await postSheetsRoom(sheetsConfig,{},"clear");clearInterval(sheetsPoll);sheetsConfig=null;roomData={};sheet=null;selectedId=null;selectedIndependentId=null;await OBR.room.setMetadata({[KEY]:{},[SHEETS_KEY]:null});await OBR.scene.setMetadata({[KEY]:{}});sheetsStatus="Dados apagados";render();}catch(error){alert(`Não foi possível limpar os dados: ${error.message||error}`);}});
   $$ ("[data-select]").forEach(b=>b.addEventListener("click",()=>{selectedId=b.dataset.select;render();}));
   $("#gm-character-switch")?.addEventListener("change",e=>{selectedId=e.target.value||null;render();});
+  $("#toggle-initiative")?.addEventListener("click",async()=>{if(!isGM())return;const meta=await OBR.room.getMetadata(),previous=meta[BATTLE_KEY]||{};let next;if(previous.open)next={...previous,open:false};else if(["rolling","ready","battle"].includes(previous.phase))next={...previous,open:true,candidates:initiativeCandidates()};else next={open:true,visible:false,phase:"setup",entries:[],round:1,turn:0,candidates:initiativeCandidates()};await OBR.room.setMetadata({[BATTLE_KEY]:next});await OBR.broadcast.sendMessage(NS+"/initiative-state",next,{destination:"ALL"});});
+  $$ ("[data-independent-mark]").forEach(input=>input.addEventListener("change",()=>{if(!isGM())return;const record=masterData().independent.find(r=>r.id===input.dataset.independentMark);if(!record)return;record.combatMark=Array.from(input.value).filter(ch=>/[\p{L}\p{N}]/u.test(ch)).slice(0,2).join("").toLocaleUpperCase("pt-BR");markDirty();render();}));
+
   $$ ("[data-combat-mark]").forEach(input=>input.addEventListener("change",()=>{if(!isGM())return;const record=roomData[input.dataset.combatMark];if(!record)return;record.combatMark=Array.from(input.value).filter(ch=>/[\p{L}\p{N}]/u.test(ch)).slice(0,2).join("").toLocaleUpperCase("pt-BR");markDirty();render();}));
   $$ ("[data-combat-sheet-select]").forEach(button=>button.addEventListener("click",()=>{if(!isGM())return;selectedId=button.dataset.combatSheetSelect;gmTab="characters";render();}));
 
@@ -617,10 +626,11 @@ function $$(s){return [...document.querySelectorAll(s)];}
 async function start(){
   await OBR.onReady(async()=>{
     try {
-    await Promise.all([OBR.action.setWidth(230),OBR.action.setHeight(150)]);
+    await OBR.action.setWidth(230);
     currentUser=OBR.player.id;
     currentName=await OBR.player.getName();
     role=await OBR.player.getRole();
+    await OBR.action.setHeight(isGM()?220:150);
     $("#role-pill").textContent=role==="GM"?"MESTRE":"JOGADOR";
     isReady=true;
     partyPlayers=await OBR.party.getPlayers();

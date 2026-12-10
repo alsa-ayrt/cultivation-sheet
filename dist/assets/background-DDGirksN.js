@@ -1,1 +1,0 @@
-import{O as e}from"./index-CHwwUrCD.js";const r="com.mundodecultivo.sheet/combat-results-overlay";e.onReady(async()=>{try{await e.modal.open({id:r,url:"/combat-overlay.html",fullScreen:!0,hideBackdrop:!0,hidePaper:!0,disablePointerEvents:!0})}catch(o){console.error("Não foi possível abrir o aviso de rolagem",o)}});
