@@ -206,6 +206,9 @@ function addExistingControl(type,s,target){
 function field(label,key,value,type="text",attrs=""){
   return `<label class="field"><span>${label}</span><input data-path="${key}" type="${type}" value="${esc(value??"")}" ${attrs}></label>`;
 }
+function resourceField(label,key,value,disabled=""){
+  return `<label class="field resource-field"><span>${label}</span><input data-resource-value="${key}" type="number" value="${n(value)}" ${disabled}></label>`;
+}
 function section(title,body,sub=""){
   return `<section class="panel"><div class="section-head"><h2>${title}</h2>${sub?`<small>${sub}</small>`:""}</div>${body}</section>`;
 }
@@ -275,9 +278,20 @@ function render(){
   if(appView==="combat"){
     const s=combatSheet(),weapons=(s?.inventory||[]).map((item,index)=>({item,index})).filter(({item})=>item.equipped&&sameItemType(item.type,"Arma"));
     const resources=s?.resources||{},pvDis=!isGM()&&!s?.playerCanEditPv?"disabled":"",qiDis=!isGM()&&!s?.playerCanEditQi?"disabled":"";
-    const compactResource=(label,key,maxKey,disabled)=>`<div class="combat-resource"><b>${label}</b><div><input aria-label="${label} atual" type="number" data-path="resources.${key}" value="${n(resources[key])}" ${disabled}><span>/</span><input aria-label="${label} máximo" type="number" data-path="resources.${maxKey}" value="${n(resources[maxKey])}" ${disabled}></div></div>`;
+    const compactResource=(label,key,maxKey,disabled)=>`<div class="combat-resource"><b>${label}</b><div><input aria-label="${label} atual" type="number" data-resource-value="${key}" value="${n(resources[key])}" ${disabled}><span>/</span><input aria-label="${label} máximo" type="number" data-resource-value="${maxKey}" value="${n(resources[maxKey])}" ${isGM()?"":"disabled"}></div></div>`;
     const status=`<div class="combat-resources">${compactResource("Vida","pv","pvMax",pvDis)}${compactResource("Qi","qi","qiMax",qiDis)}</div>`;
     main.innerHTML=`<section class="combat-view"><div class="combat-head"><button type="button" class="icon-btn combat-back" data-open-view="launcher" aria-label="Voltar às opções" title="Voltar">‹</button><div><div class="eyebrow">ARMAS EQUIPADAS</div><h2>${esc(s?.name||"Personagem")}</h2></div><button type="button" class="icon-btn combat-full" data-open-view="full" aria-label="Abrir ficha completa" title="Ficha completa"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5h9l4 4V21H6z"/><path d="M15 3.5V8h4M9 12h7M9 15.5h7"/></svg></button></div>${status}${weapons.length?weapons.map(({item,index})=>{const hasDamage=parseDamageDice(item.damageDice).length>0;return `<div class="combat-weapon"><span><b>${esc(item.name||"Arma sem nome")}</b>${item.damageVisible&&hasDamage?`<small>${esc(formatDamageDice(item.damageDice))}</small>`:""}</span><div class="weapon-actions"><button type="button" class="primary" data-combat-action="damage" data-weapon-index="${index}" ${hasDamage?"":'disabled title="O mestre ainda não configurou os dados de dano"'}>Rolar dano</button><button type="button" class="secondary" data-combat-action="attack" data-weapon-index="${index}">Atacar</button></div></div>`;}).join(""):'<p class="muted combat-empty">Nenhuma arma equipada.</p>'}${lastCombatRoll?renderCombatRollResult(lastCombatRoll):""}</section>`;
+    if(isGM()){
+      const marked=Object.entries(roomData).filter(([id,r])=>id!==MASTER_DATA_KEY&&r?.sheet&&r?.ownerId&&String(r.combatMark||"").trim());
+      const content=$(".combat-view");
+      if(content){
+        const inner=content.innerHTML;
+        const aside=marked.length?'<aside class="combat-sidebar" aria-label="Trocar ficha">'+marked.map(([id,r])=>'<button type="button" class="combat-sheet-mark '+(selectedId===id?'active':'')+'" data-combat-sheet-select="'+esc(id)+'" title="'+esc(r.sheet?.name||r.ownerName||"Ficha")+'">'+esc(r.combatMark)+'</button>').join("")+'</aside>':'';
+        content.innerHTML='<div class="combat-content">'+inner+'</div>'+aside;
+      }
+    }
+    const resourceStatus=$(".combat-resources");
+    if(resourceStatus)resourceStatus.insertAdjacentHTML("afterend",'<button type="button" class="primary resource-confirm" data-confirm-resource hidden>Confirmar e salvar</button>');
     bind();return;
   }
   if(isGM()){
@@ -288,7 +302,7 @@ function render(){
     const selector=`<section class="panel"><div class="section-head"><h2>Painel do Mestre</h2><small>${people.length} ficha(s) registrada(s)</small></div>
       ${people.length?`<label class="field gm-sheet-switch"><span>Ficha aberta</span><select id="gm-character-switch">${people.map(([id,r])=>`<option value="${esc(id)}" ${selectedId===id?"selected":""}>${esc(r.ownerName||r.sheet?.name||"Jogador")} — ${esc(r.sheet?.name||"Ficha sem nome")}</option>`).join("")}</select></label>`:""}
       ${absent.length?`<div class="grid two"><label class="field"><span>Criar ficha para</span><select id="create-owner">${absent.map(p=>`<option value="${esc(p.id)}">${esc(p.name||p.id)}</option>`).join("")}</select></label><button class="primary" id="create-character">+ Criar ficha</button></div>`:""}
-      <div class="player-list">${people.length?people.map(([id,r])=>`<div class="player-choice ${selectedId===id?"active":""}"><button class="player-select" data-select="${esc(id)}"><span>${esc(r.ownerName||r.sheet?.name||"Jogador")}</span><small>${esc(r.sheet?.name||"Ficha sem nome")}</small></button><button class="icon-btn" title="Excluir ficha" data-delete-character="${esc(id)}">×</button></div>`).join(""):'<p class="muted">Nenhuma ficha criada ainda.</p>'}</div></section>`;
+      <div class="player-list">${people.length?people.map(([id,r])=>`<div class="player-choice ${selectedId===id?"active":""}"><button class="player-select" data-select="${esc(id)}"><span>${esc(r.ownerName||r.sheet?.name||"Jogador")}</span><small>${esc(r.sheet?.name||"Ficha sem nome")}</small></button><input class="combat-mark-input" maxlength="2" aria-label="Marca da ficha (até 2 letras ou números)" placeholder="—" value="${esc(r.combatMark||"")}" data-combat-mark="${esc(id)}"><button class="icon-btn" title="Excluir ficha" data-delete-character="${esc(id)}">×</button></div>`).join(""):'<p class="muted">Nenhuma ficha criada ainda.</p>'}</div></section>`;
     main.innerHTML=gmNavigation()+selector+(selectedId&&roomData[selectedId]?renderSheet(roomData[selectedId].sheet,false):'<section class="panel muted">Selecione uma ficha ou crie uma para um jogador.</section>')+renderTransferTools()+saveChangesBar();
   } else {
     const rec=currentRecord();
@@ -327,7 +341,7 @@ function setAppViewClasses(){
 function changeAppView(view){
   appView=view;
   setAppViewClasses();
-  const dimensions=view==="full"?{width:580,height:760}:view==="combat"?{width:320,height:330}:{width:230,height:150};
+  const dimensions=view==="full"?{width:580,height:760}:view==="combat"?{width:isGM()?390:320,height:390}:{width:230,height:150};
   Promise.all([OBR.action.setWidth(dimensions.width),OBR.action.setHeight(dimensions.height)]).catch(error=>console.warn("Não foi possível redimensionar o popover",error));
   render();
 }
@@ -361,8 +375,8 @@ function renderSheet(s,readonly){
   const itemBonuses=activeItemBonuses(s),bonusText=Object.entries(itemBonuses).filter(([,amount])=>amount).map(([path,amount])=>{const stat=ITEM_EFFECT_STATS.find(([key])=>key===path),[group,key]=path.split("."),base=n(s[group]?.[key]);return `${stat?.[1]}: ${base+amount} (${amount>0?"+":""}${amount})`;}).join(" · ");
   const attributes=`<div class="attr-grid">${attrCard("fisico","Físico",s.attrs.fisico,attributeLocked,attrMin("fisico"))}${attrCard("mente","Mente",s.attrs.mente,attributeLocked,attrMin("mente"))}${attrCard("destreza","Destreza",s.attrs.destreza,attributeLocked,attrMin("destreza"))}${attrCard("vontade","Força de Vontade",s.attrs.vontade,attributeLocked,attrMin("vontade"))}</div><div class="summary-line"><span>Pontos de atributos disponíveis</span><strong>${Math.max(0,attrAvailable)}</strong>${isGM()&&!readonly?`<button class="secondary" data-points-adjust="attributes" data-sign="1">+ Adicionar</button><button class="secondary" data-points-adjust="attributes" data-sign="-1">− Remover</button>`:!readonly?`<button class="secondary" id="lock-attributes" ${s.attributeLocked||attrAvailable>0?"disabled":""}>Fixar atributos</button>`:""}</div>${bonusText?`<p class="item-bonuses"><b>Status efetivos com itens:</b> ${esc(bonusText)}</p>`:""}<p class="hint">Na primeira distribuição, você pode reduzir atributos até 3 para redistribuir pontos. Depois de fixar, não poderá baixar nenhum atributo abaixo do valor fixado.</p>`;
   const approved=traits.filter(t=>t.status==="approved"); const destinyTotal=10+n(s.destinyBonus)+approved.reduce((sum,t)=>sum+(t.kind==="negative"?n(t.cost):-n(t.cost)),0);
-  const pvDis=readonly||(!isGM()&&!s.playerCanEditPv)?"disabled":"",qiDis=readonly||(!isGM()&&!s.playerCanEditQi)?"disabled":"";
-  const resources=`<div class="resource-pairs"><div class="resource-pair"><b>Vida</b><div class="grid two">${field("Atual","resources.pv",s.resources.pv,"number",pvDis)}${field("Máxima","resources.pvMax",s.resources.pvMax,"number",pvDis)}</div></div><div class="resource-pair"><b>Qi</b><div class="grid two">${field("Atual","resources.qi",s.resources.qi,"number",qiDis)}${field("Máximo","resources.qiMax",s.resources.qiMax,"number",qiDis)}</div></div></div>${isGM()&&!readonly?`<div class="resource-permissions"><label class="checkbox-field"><input type="checkbox" data-resource-permission="pv" ${s.playerCanEditPv?"checked":""}><span>Permitir que o jogador altere a vida atual e máxima</span></label><label class="checkbox-field"><input type="checkbox" data-resource-permission="qi" ${s.playerCanEditQi?"checked":""}><span>Permitir que o jogador altere o Qi atual e máximo</span></label></div>`:""}${bonusText?`<p class="item-bonuses"><b>Status efetivos com itens:</b> ${esc(bonusText)}</p>`:""}`;
+  const pvDis=readonly||(!isGM()&&!s.playerCanEditPv)?"disabled":"",qiDis=readonly||(!isGM()&&!s.playerCanEditQi)?"disabled":"",pvMaxDis=readonly||!isGM()?"disabled":"",qiMaxDis=readonly||!isGM()?"disabled":"";
+  const resources=`<div class="resource-pairs"><div class="resource-pair"><b>Vida</b><div class="grid two">${resourceField("Atual","pv",s.resources.pv,pvDis)}${resourceField("Máxima","pvMax",s.resources.pvMax,pvMaxDis)}</div></div><div class="resource-pair"><b>Qi</b><div class="grid two">${resourceField("Atual","qi",s.resources.qi,qiDis)}${resourceField("Máximo","qiMax",s.resources.qiMax,qiMaxDis)}</div></div></div>${isGM()&&!readonly?`<div class="resource-permissions"><label class="checkbox-field"><input type="checkbox" data-resource-permission="pv" ${s.playerCanEditPv?"checked":""}><span>Permitir que o jogador altere a vida atual</span></label><label class="checkbox-field"><input type="checkbox" data-resource-permission="qi" ${s.playerCanEditQi?"checked":""}><span>Permitir que o jogador altere o Qi atual</span></label></div>`:""}${bonusText?`<p class="item-bonuses"><b>Status efetivos com itens:</b> ${esc(bonusText)}</p>`:""}`;
   const isFirstRealm=isFirstRealmName(s.cultivation.realm);
   const currentFirstStage=isFirstRealm?firstRealmStageIndex(s.cultivation.stage):null;
   const nextStageRules=currentFirstStage!==null&&currentFirstStage<FIRST_REALM_STAGES.length?FIRST_REALM_STAGES[currentFirstStage]:null;
@@ -404,7 +418,7 @@ function renderSheet(s,readonly){
   return `<div class="sheet-layout"><div class="sheet-main"><div class="sheet-title"><div><div class="eyebrow">${isGM()?"MODO MESTRE":"SUA PERSONAGEM"}</div><h2>${esc(s.name||"Nova personagem")}</h2></div>${readonly?'<span class="read-only">Somente leitura</span>':'<button class="primary" id="new-sheet">Reiniciar ficha</button>'}</div>
     ${section("Identificação",identification)}
     ${section("Atributos principais",attributes,"Valores-base e distribuição")}
-    ${section("Recursos",resources)}
+    ${section("Vida e Qi",resources+'<button type="button" class="primary resource-confirm" data-confirm-resource hidden>Confirmar e salvar</button>')}
     ${section("Cultivo",cult)}
     ${section("Artes e proficiências",skillsBody)}
     ${isGM()||specialSkillsVisible?section("Proficiências especiais",specialSkillsBody):""}
@@ -480,6 +494,9 @@ function bind(){
   $("#clear-extension-data")?.addEventListener("click",async()=>{if(!isGM())return;if(!confirm("Apagar todas as fichas e dados desta extensão nesta sala? Isso também apaga a linha da planilha conectada."))return;try{if(sheetsConfig)await postSheetsRoom(sheetsConfig,{},"clear");clearInterval(sheetsPoll);sheetsConfig=null;roomData={};sheet=null;selectedId=null;selectedIndependentId=null;await OBR.room.setMetadata({[KEY]:{},[SHEETS_KEY]:null});await OBR.scene.setMetadata({[KEY]:{}});sheetsStatus="Dados apagados";render();}catch(error){alert(`Não foi possível limpar os dados: ${error.message||error}`);}});
   $$ ("[data-select]").forEach(b=>b.addEventListener("click",()=>{selectedId=b.dataset.select;render();}));
   $("#gm-character-switch")?.addEventListener("change",e=>{selectedId=e.target.value||null;render();});
+  $$ ("[data-combat-mark]").forEach(input=>input.addEventListener("change",()=>{if(!isGM())return;const record=roomData[input.dataset.combatMark];if(!record)return;record.combatMark=Array.from(input.value).filter(ch=>/[\p{L}\p{N}]/u.test(ch)).slice(0,2).join("").toLocaleUpperCase("pt-BR");markDirty();render();}));
+  $$ ("[data-combat-sheet-select]").forEach(button=>button.addEventListener("click",()=>{if(!isGM())return;selectedId=button.dataset.combatSheetSelect;gmTab="characters";render();}));
+
   $$ ("[data-select-independent]").forEach(b=>b.addEventListener("click",()=>{selectedIndependentId=b.dataset.selectIndependent;render();}));
   $("#lock-identity")?.addEventListener("click",async()=>{const t=editableSheet();if(!t||isGM())return;t.identityLocked=true;await persist();render();});
   $("#choose-import")?.addEventListener("click",()=>{if(isGM())$("#import-sheets")?.click();});
@@ -503,10 +520,22 @@ function bind(){
     if(["name","age","sex","appearance"].includes(path)&&target.identityLocked&&!isGM()){alert("A identidade está fixada. Somente o mestre pode alterá-la.");render();return;}
     if(path.startsWith("attrs.")){if(!isGM()&&target.attributeLocked){render();return;}const key=path.slice(6),prior=n(target.attrs[key]),floor=!isGM()&&target.attributeFloor?n(target.attributeFloor[key]||3):3,next=Math.max(floor,n(el.value)),used=Object.values(target.attrs).reduce((a,v)=>a+n(v),0)-20-prior+next;if(!isGM()&&used>n(target.attributeBudget)){alert("Pontos de atributos insuficientes.");render();return;}el.value=next;if(isGM()&&target.attributeFloor)target.attributeFloor[key]=next;}
     if(path.startsWith("resources.")&&!isGM()){
-      const key=path.slice("resources.".length),isPv=["pv","pvMax"].includes(key),isQi=["qi","qiMax"].includes(key);
+      const key=path.slice("resources.".length),isPv=key==="pv",isQi=key==="qi";
       if(isPv&&!target.playerCanEditPv||isQi&&!target.playerCanEditQi||!isPv&&!isQi){alert("O mestre não permitiu alterar esse recurso.");render();return;}
     }
     setPath(target,path,el.type==="checkbox"?el.checked:el.value);await persist();render();
+  }));
+  $$ ("[data-resource-value]").forEach(el=>el.addEventListener("input",()=>{const button=$("[data-confirm-resource]");if(button)button.hidden=false;}));
+  $$ ("[data-confirm-resource]").forEach(button=>button.addEventListener("click",async()=>{
+    const target=editableSheet();if(!target)return;
+    target.resources ||= {};
+    for(const input of $$("[data-resource-value]")){
+      const key=input.dataset.resourceValue;
+      if(!isGM()&&((key==="pv"&&!target.playerCanEditPv)||(key==="qi"&&!target.playerCanEditQi)||!["pv","qi"].includes(key)))continue;
+      if(!["pv","pvMax","qi","qiMax"].includes(key)||input.value.trim()==="")continue;
+      target.resources[key]=n(input.value);
+    }
+    await persist();await commitChanges();
   }));
   $$ ("[data-resource-permission]").forEach(el=>el.addEventListener("change",async()=>{if(!isGM())return;const target=editableSheet();if(!target)return;target[el.dataset.resourcePermission==="pv"?"playerCanEditPv":"playerCanEditQi"]=el.checked;await persist();render();}));
   $("#lock-attributes")?.addEventListener("click",async()=>{const t=editableSheet();if(n(t.attributeBudget)-(Object.values(t.attrs).reduce((a,v)=>a+n(v),0)-20)>0){alert("Distribua todos os pontos disponíveis antes de fixar os atributos.");return;}t.attributeLocked=true;t.attributeFloor={...t.attrs};await persist();render();});
