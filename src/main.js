@@ -553,7 +553,7 @@ function bind(){
       const dieTotal=n(result.result.totalValue);
       if(kind==="attack")lastCombatRoll={kind,weaponName:item.name||"Arma",dieTotal,physical,total:dieTotal+physical};
       else{const physicalHalf=Math.floor(physical/2),baseDamage=dieTotal+physicalHalf;lastCombatRoll={kind,weaponName:item.name||"Arma",dieTotal,physical,physicalHalf,level:proficiency.level,proficiencyName:proficiency.name,multiplier:proficiency.multiplier,total:Math.ceil(baseDamage*proficiency.multiplier)};}
-      await OBR.broadcast.sendMessage(`${NS}/combat-result`,{...lastCombatRoll,playerName:currentName||await OBR.player.getName(),source:NS,rollId:result.rollId},{destination:"ALL"});
+      await OBR.broadcast.sendMessage(`${NS}/combat-result`,{...lastCombatRoll,playerName:currentName||await OBR.player.getName(),characterName:s.name||"Personagem",source:NS,rollId:result.rollId},{destination:"ALL"});
       render();
     }catch(error){alert(`Não foi possível concluir a rolagem no Dice+: ${error.message||error}`);}
     finally{if(b.isConnected){b.disabled=false;b.textContent=kind==="attack"?"Atacar":"Rolar dano";}}
