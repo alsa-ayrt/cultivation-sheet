@@ -3,10 +3,15 @@ import "./initiative-overlay.css";
 
 const NS = "com.mundodecultivo.sheet";
 const KEY = `${NS}/initiative-state`;
+const POPOVER_ID = `${NS}/initiative-window`;
+const PROMPT_ID = `${NS}/initiative-prompt`;
+const IS_TRACKER_WINDOW = window.location.pathname.endsWith("initiative-window.html");
 const root = document.querySelector("#initiative-ui");
 const notices = document.querySelector("#initiative-notifications");
 const empty = () => ({ open:false, visible:false, phase:"setup", entries:[], round:1, turn:0, candidates:[] });
 let state = empty(), gm = false, playerId = "";
+let trackerPopoverOpen = false;
+const pendingPrompts=new Map();
 
 function clean(value) {
   return { ...empty(), ...(value && typeof value === "object" ? value : {}),
@@ -16,6 +21,14 @@ function esc(value="") { return String(value).replace(/[&<>"']/g, c=>({"&":"&amp
 function entryFor(candidate) { return { ...candidate, dice:1, modifier:0, result:null, requestId:"" }; }
 function metadataState(meta) { return clean(meta?.[KEY]); }
 async function save() { await OBR.room.setMetadata({ [KEY]:state }); await OBR.broadcast.sendMessage(`${NS}/initiative-state`,state,{destination:"ALL"}); render(); }
+async function syncTrackerPopover() {
+  if (IS_TRACKER_WINDOW) return;
+  const shouldOpen=state.open&&(gm||state.visible);
+  if(shouldOpen&&!trackerPopoverOpen){
+    try{await OBR.popover.open({id:POPOVER_ID,url:"/initiative-window.html",width:1200,height:300,anchorReference:"POSITION",anchorPosition:{left:window.innerWidth/2,top:8},anchorOrigin:{horizontal:"CENTER",vertical:"TOP"},transformOrigin:{horizontal:"CENTER",vertical:"TOP"},hidePaper:true,disableClickAway:true,marginThreshold:8});trackerPopoverOpen=true;}
+    catch(error){console.error("Não foi possível abrir o battle tracker",error);}
+  }else if(!shouldOpen&&trackerPopoverOpen){try{await OBR.popover.close(POPOVER_ID);}catch{}trackerPopoverOpen=false;}
+}
 function visibleEntries() { return state.entries.map((entry,index)=>({entry,index})).filter(({entry})=>gm||!entry.independent||entry.publicResult); }
 function render() {
   if (!root) return;
@@ -38,6 +51,12 @@ function toast(message, action) {
   const text=document.createElement("span"); text.textContent=message; card.append(text);
   if(action){const button=document.createElement("button");button.textContent="Rolar";button.addEventListener("click",()=>{action();card.remove();});card.append(button);}
   notices.append(card); setTimeout(()=>card.remove(),30000);
+}
+async function showRollPrompt(entry){
+  pendingPrompts.set(entry.requestId,entry);
+  const url=`/initiative-prompt.html?entry=${encodeURIComponent(JSON.stringify(entry))}`;
+  try{await OBR.popover.open({id:PROMPT_ID,url,width:390,height:88,anchorReference:"POSITION",anchorPosition:{left:window.innerWidth-12,top:window.innerHeight-12},anchorOrigin:{horizontal:"RIGHT",vertical:"BOTTOM"},transformOrigin:{horizontal:"RIGHT",vertical:"BOTTOM"},hidePaper:true,disableClickAway:true,marginThreshold:8});}
+  catch(error){pendingPrompts.delete(entry.requestId);console.error("Não foi possível abrir o pedido de iniciativa",error);toast("Não foi possível abrir o pedido de rolagem. Reabra a extensão e tente novamente.");}
 }
 async function diceRoll(notation) {
   const requestId=crypto.randomUUID();
@@ -84,10 +103,11 @@ root?.addEventListener("click",e=>{const button=e.target.closest("[data-action]"
 root?.addEventListener("change",async e=>{if(!gm)return;const field=e.target.dataset.field;if(field==="visible"){state.visible=e.target.checked;await save();return;}const card=e.target.closest("[data-index]"),entry=card&&state.entries[Number(card.dataset.index)];if(!entry)return;if(field==="dice")entry.dice=Math.max(1,Math.min(20,Number(e.target.value)||1));if(field==="modifier")entry.modifier=Number(e.target.value)||0;if(field==="publicResult")entry.publicResult=e.target.checked;if(field)await save();});
 OBR.onReady(async()=>{
   playerId=await OBR.player.getId();gm=await OBR.player.getRole()==="GM";
-  state=metadataState(await OBR.room.getMetadata());render();
-  OBR.room.onMetadataChange(meta=>{state=metadataState(meta);render();});
-  OBR.broadcast.onMessage(`${NS}/initiative-state`,event=>{state=clean(event.data);render();});
-  OBR.broadcast.onMessage(`${NS}/initiative-request`,event=>{const entry=event.data;if(entry?.playerId!==playerId||!entry.requestId)return;toast(`Role iniciativa para ${entry.name}: ${entry.dice}d20 + Destreza (${entry.dex}) ${Number(entry.modifier)>=0?"+":""}${entry.modifier}`,()=>doPlayerRoll(entry));});
-OBR.broadcast.onMessage(`${NS}/initiative-result`,async event=>{if(!gm)return;const result=event.data,entry=state.entries.find(x=>x.id===result?.id&&x.requestId===result.requestId&&x.playerId===result.playerId);if(!entry)return;const currentId=state.entries[state.turn]?.id;entry.result=Number(result.total);entry.raw=result.raw;entry.requestId="";if(state.phase==="battle"){state.entries.sort((a,b)=>(b.result??-Infinity)-(a.result??-Infinity));state.turn=Math.max(0,state.entries.findIndex(x=>x.id===currentId));}await save();await OBR.broadcast.sendMessage(`${NS}/initiative-public-result`,{name:entry.name,mark:entry.mark,total:entry.result,show:true},{destination:"ALL"});await finishRolls();});
-  OBR.broadcast.onMessage(`${NS}/initiative-public-result`,event=>{const d=event.data;if(d?.show)toast(`Iniciativa · ${d.mark||""} ${d.name}: ${d.total}`);});
+  state=metadataState(await OBR.room.getMetadata());render();await syncTrackerPopover();
+  OBR.room.onMetadataChange(meta=>{state=metadataState(meta);render();syncTrackerPopover();});
+  OBR.broadcast.onMessage(`${NS}/initiative-state`,event=>{state=clean(event.data);render();syncTrackerPopover();});
+  if(!IS_TRACKER_WINDOW)OBR.broadcast.onMessage(`${NS}/initiative-request`,event=>{const entry=event.data;if(entry?.playerId!==playerId||!entry.requestId)return;showRollPrompt(entry);});
+  if(!IS_TRACKER_WINDOW)OBR.broadcast.onMessage(`${NS}/initiative-roll-click`,async event=>{const request=event.data,entry=pendingPrompts.get(request?.requestId);if(!entry||request.playerId!==playerId)return;pendingPrompts.delete(request.requestId);try{await OBR.popover.close(PROMPT_ID);}catch{}await doPlayerRoll(entry);});
+  if(!IS_TRACKER_WINDOW)OBR.broadcast.onMessage(`${NS}/initiative-result`,async event=>{if(!gm)return;const result=event.data,entry=state.entries.find(x=>x.id===result?.id&&x.requestId===result.requestId&&x.playerId===result.playerId);if(!entry)return;const currentId=state.entries[state.turn]?.id;entry.result=Number(result.total);entry.raw=result.raw;entry.requestId="";if(state.phase==="battle"){state.entries.sort((a,b)=>(b.result??-Infinity)-(a.result??-Infinity));state.turn=Math.max(0,state.entries.findIndex(x=>x.id===currentId));}await save();await OBR.broadcast.sendMessage(`${NS}/initiative-public-result`,{name:entry.name,mark:entry.mark,total:entry.result,show:true},{destination:"ALL"});await finishRolls();});
+  if(!IS_TRACKER_WINDOW)OBR.broadcast.onMessage(`${NS}/initiative-public-result`,event=>{const d=event.data;if(d?.show)toast(`Iniciativa · ${d.mark||""} ${d.name}: ${d.total}`);});
 });
