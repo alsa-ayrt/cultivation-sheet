@@ -1,5 +1,5 @@
 // Configure com o ID da planilha que armazenará as fichas.
-const SPREADSHEET_ID = "1SNeMaA7RgE8YfuCyXuejoNVxTbFthqvQfW0TqgD1i_w";
+const SPREADSHEET_ID = "COLE_AQUI_O_ID_DA_PLANILHA";
 const TAB_NAME = "Fichas";
 const MAX_DATA_CHARS = 45000;
 const MAX_CHANGE_CHARS = 500000;

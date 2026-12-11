@@ -1,55 +1,80 @@
-# Mundo de Cultivo — extensão Owlbear Rodeo
+# Mundo de Cultivo para Owlbear Rodeo
 
-Extensão inicial de fichas para o RPG Mundo de Cultivo.
+Extensão de fichas para campanhas de *Mundo de Cultivo*, integrada ao Owlbear Rodeo. O projeto reúne gerenciamento de personagens, ferramentas do mestre, inventário, equipamentos e rolagens de combate em uma interface dentro da sala.
 
-## O que esta versão já faz
-- Abre como popover dentro de uma sala do Owlbear Rodeo.
-- Identifica se a pessoa é Mestre ou Jogador.
-- Jogador cria e edita a própria ficha.
-- Mestre vê as fichas registradas na sala.
-- Campos de identificação, atributos, recursos, cultivo, proficiências, 1001 Artes, XP, características e anotações.
-- Calcula o XP da sessão a partir do checklist e do ajuste adicional.
-- Inclui o catálogo de características e os requisitos de XP transcritos da planilha enviada.
+## Recursos
 
-## Limitação importante de privacidade
-Por padrão, as fichas ficam nos metadados da sala e são sincronizadas com os participantes conectados. Se conectar o Google Sheets, as fichas ficam na planilha e a extensão usa um código de sala público para sincronizar sem login dos jogadores. Nos dois modos, a interface esconde as fichas dos outros jogadores, mas isso **não é isolamento de segurança**: usuários com acesso técnico à sala ou ao código poderão ler ou alterar os dados. Não use esta versão para informações que precisem de confidencialidade real.
+- Fichas de jogadores e fichas independentes do mestre.
+- Atributos, recursos, cultivo, experiência, artes, proficiências, características de Destino e anotações.
+- Catálogo compartilhado para itens e demais registros da campanha.
+- Inventário com busca, filtros por tipo, efeitos de itens e gerenciamento de equipamentos.
+- Rolagens de ataque e dano integradas ao Dice+.
+- Iniciativa e acompanhamento de batalha.
+- Salvamento na sala do Owlbear Rodeo ou sincronização com Google Sheets por meio de Google Apps Script.
+- Importação e exportação de fichas para uso do mestre.
 
-## Regras não automatizadas
-O avanço do Reino Embrionário até o sexto chakra aplica os custos de XP e os ganhos numéricos descritos no livro de regras. Os demais reinos e efeitos derivados continuam editáveis/consultivos quando não há fórmula definida na planilha ou no livro. A ficha também mantém PV máximo editável, pois a regra de bônus por atributos/características precisa ser confirmada e conciliada com a planilha.
+## Requisitos
 
-## Como executar localmente
-Requer Node.js 20+.
+- Node.js 20 ou superior.
+- npm.
+- Uma sala no Owlbear Rodeo para executar e validar a extensão.
+
+## Desenvolvimento local
+
+Instale as dependências e inicie o servidor de desenvolvimento:
 
 ```bash
 npm install
 npm run dev
 ```
 
-Adicione a extensão ao perfil do Owlbear Rodeo apontando para o endereço público do `manifest.json`. Para testar localmente, use o endereço informado pelo Vite e configure o manifesto para apontar para ele.
+O Vite exibirá o endereço local. Para carregar a extensão durante o desenvolvimento, disponibilize o manifesto em um endereço acessível ao Owlbear Rodeo e configure a origem de desenvolvimento conforme necessário.
 
-## Como publicar
-1. Execute `npm install` e `npm run build`.
-2. Hospede o conteúdo de `dist/` em um host estático HTTPS.
-3. Ajuste `manifest.json` para apontar ao `index.html` publicado.
-4. Adicione a URL pública do `manifest.json` em Add Extension no Owlbear Rodeo.
-5. Habilite a extensão na sala.
+## Compilação
 
-## Testar armazenamento no Google Sheets
+```bash
+npm run build
+```
 
-1. Use a planilha do link que você enviou; o ID dela já está configurado no script.
-2. Abra **Extensões → Apps Script** na planilha e substitua o conteúdo do editor pelo arquivo [`google-apps-script/Code.gs`](google-apps-script/Code.gs). O ID da sua planilha já está preenchido em `SPREADSHEET_ID`; confira e salve.
-3. No Apps Script, escolha **Implantar → Nova implantação → App da Web**. Configure para executar como você e permitir acesso a qualquer pessoa, inclusive anônima. Autorize o acesso à planilha e implante.
-4. Copie a URL terminada em `/exec`. Na extensão do Owlbear, como mestre, abra **Ficha mestra → Conectar Google Sheets** e cole a URL.
+Os arquivos prontos para publicação são gerados em `dist/`.
 
-O mestre autoriza a planilha ao implantar o Apps Script; os jogadores não precisam entrar em uma conta Google. A extensão guarda um código UUID pequeno nos metadados do Owlbear e usa esse código para sincronizar as fichas na planilha. Qualquer pessoa que consiga esse código poderá ler e alterar os dados da sala. O endpoint público é adequado para teste de jogo simples, mas não deve guardar dados privados.
+## Publicação
 
-Ao conectar pela primeira vez, os dados atuais do Owlbear são copiados para a planilha. Depois, a extensão mantém os metadados da sala vazios e sincroniza alterações manualmente pelo botão **Salvar mudanças**; os outros clientes recebem as alterações em até cinco segundos. O Apps Script grava cada ficha em uma linha própria, além de uma linha para o catálogo compartilhado. Fichas independentes também recebem linhas próprias. A primeira leitura com a versão 2 do script converte automaticamente as linhas do formato antigo, preservando o código da sala e os dados. Para ativar a versão nova, atualize o arquivo `google-apps-script/Code.gs` no editor do Apps Script e publique uma nova versão do app da Web. O Apps Script aceita até 45 mil caracteres por ficha ou catálogo. Na aba **Ficha mestra**, o mestre pode usar **Limpar dados e metadados** para apagar todos os registros desta extensão na sala, a configuração do endpoint e as linhas correspondentes da planilha.
+Hospede o conteúdo de `dist/` em um serviço de hospedagem estática com HTTPS. Registre no Owlbear Rodeo o endereço público do arquivo `manifest.json` publicado e habilite a extensão na sala. O manifesto utiliza caminhos relativos para os recursos da extensão.
 
-A aba de registro de mudanças foi removida. Dados antigos de log são descartados quando a extensão salva os dados compartilhados novamente.
+## Armazenamento
 
-## Estrutura
-- `public/manifest.json`: manifesto Owlbear; `public/icon.svg`: ícone.
-- `index.html`: popover.
-- `src/main.js`: integração SDK, armazenamento e lógica da ficha.
-- `src/style.css`: interface.
-- `google-apps-script/Code.gs`: endpoint público que sincroniza a extensão com a planilha.
+Por padrão, os dados são armazenados nos metadados da sala do Owlbear Rodeo. Também é possível configurar uma planilha do Google Sheets usando o backend em `google-apps-script/Code.gs`.
+
+### Configuração do Google Sheets
+
+1. Crie ou abra um projeto do Google Apps Script para a planilha que será usada.
+2. Copie o conteúdo de `google-apps-script/Code.gs` para o projeto.
+3. No Apps Script, configure `SPREADSHEET_ID` com o ID da planilha de destino. O arquivo distribuído contém apenas um valor de exemplo; mantenha o ID real fora do repositório.
+4. Implante o script como um app da Web, executado com a conta proprietária da planilha. Configure o acesso necessário para os participantes da sala e autorize as permissões solicitadas pelo Google.
+5. Copie a URL de implantação terminada em `/exec`.
+6. Na extensão, abra **Ficha mestra → Conectar Google Sheets** e informe a URL de implantação. A extensão gera e armazena um identificador UUID para a sala nos metadados do Owlbear Rodeo.
+
+O Apps Script utiliza a versão 2 do formato de armazenamento, com uma linha por ficha e registros separados para as fichas independentes e o catálogo. Ao conectar, os dados atuais são transferidos para a planilha. As alterações são gravadas pelo botão **Salvar mudanças**.
+
+> Um app da Web acessível sem autenticação permite que qualquer pessoa com o endereço do Apps Script e o UUID da sala tente acessar os dados daquela sala. Utilize esse modo somente quando esse nível de acesso for apropriado para a campanha.
+
+## Estrutura do projeto
+
+- `public/manifest.json`: manifesto da extensão.
+- `public/icon.svg`: ícone da extensão.
+- `index.html`: interface principal.
+- `src/main.js`: integração com o SDK do Owlbear Rodeo e lógica das fichas.
+- `src/style.css`: estilos da interface principal.
+- `src/background.js`: inicialização dos recursos em segundo plano.
+- `src/combat-overlay.js` e `src/combat-overlay.css`: notificações de combate compartilhadas na sala.
+- `src/initiative-overlay.js` e `src/initiative-overlay.css`: interface do rastreador de iniciativa.
+- `google-apps-script/Code.gs`: backend opcional para sincronização com Google Sheets.
+
+## Scripts disponíveis
+
+| Comando | Descrição |
+| --- | --- |
+| `npm run dev` | Inicia o servidor de desenvolvimento do Vite. |
+| `npm run build` | Gera a versão de produção em `dist/`. |
+| `npm run preview` | Serve localmente a compilação de produção. |
