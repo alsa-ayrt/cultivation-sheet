@@ -29,10 +29,13 @@ function showResult(data) {
 
   const formula = document.createElement("div");
   formula.className = "toast-formula";
+  const attributeName = data.attributeName || "Físico";
+  const attributeValue = Number.isFinite(data.attributeValue) ? data.attributeValue : Number(data.physical) || 0;
   if (data.kind === "attack") {
-    formula.textContent = `${data.dieTotal} + Físico ${data.physical} =`;
+    formula.textContent = `${data.dieTotal} + ${attributeName} ${attributeValue} =`;
   } else {
-    formula.textContent = `(${data.dieTotal} + ⌊Físico ${data.physical} ÷ 2⌋ ${data.physicalHalf}) × ${number(data.multiplier)} · ${data.proficiencyName}, nível ${data.level} =`;
+    const attributeHalf = Number.isFinite(data.attributeHalf) ? data.attributeHalf : Math.floor(attributeValue / 2);
+    formula.textContent = `(${data.dieTotal} + ⌊${attributeName} ${attributeValue} ÷ 2⌋ ${attributeHalf}) × ${number(data.multiplier)} · ${data.proficiencyName || "Sem proficiência compatível"}, nível ${data.level} =`;
   }
 
   const total = document.createElement("strong");
